@@ -32,7 +32,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "R945"
+VERSION = "R947"
 
 STANDARD_FUNK = {
     "aktiv": True,
@@ -304,11 +304,26 @@ def _konto_starten(fid, key_hex, name):
         speicher = pfad("lxmf", fid)
         os.makedirs(speicher, exist_ok=True)
         router = LXMF.LXMRouter(identity=ident, storagepath=speicher, autopeer=False)
+        # R947: Weist sich ein Absender auf der Zustellverbindung aus
+        # (Rückkanal), seine Identität sofort dauerhaft merken.
+        original = router.delivery_remote_identified
+
+        def ausgewiesen(link, identitaet, original=original):
+            original(link, identitaet)
+            try:
+                merken(RNS.Destination.hash_from_name_and_identity("lxmf.delivery", identitaet), identitaet)
+                ereignis(art="gehoert", adresse=RNS.Destination.hash_from_name_and_identity("lxmf.delivery", identitaet).hex(), name="")
+            except Exception:
+                traceback.print_exc()
+
+        router.delivery_remote_identified = ausgewiesen
         dest = router.register_delivery_identity(ident, display_name=name or None)
 
         def empfangen(msg, fid=fid):
             try:
                 von = msg.source_hash.hex()
+                if RNS.Identity.recall(msg.source_hash) is None:
+                    RNS.Transport.request_path(msg.source_hash)  # Absender unbekannt: Ankündigung erbitten
                 text = msg.content_as_string() or ""
                 titel = msg.title_as_string() if hasattr(msg, "title_as_string") else ""
                 name = (GEHOERT.get(von) or {}).get("name", "")
@@ -335,6 +350,8 @@ def lxmf_adresse(key_hex):
 
 
 def konto_ankuendigen(fid):
+    if os.environ.get("FUNDUS_RNS_STILL") == "1":
+        return False  # nur für Tests: Gegenstelle soll uns nicht über Ankündigungen kennen
     with LOCK:
         if fid not in ROUTER:
             return False
@@ -369,6 +386,39 @@ def ankuendigen_regelmaessig():
 
 
 WARTEND = []  # [(fid, an, text, mid, seit)] – Gegenstelle noch unbekannt
+
+
+def merken(ziel_hash, identitaet):
+    """Identität dauerhaft merken (sonst kennt Reticulum sie nur aus Ankündigungen)."""
+    import RNS
+    if RNS.Identity.recall(ziel_hash) is None:
+        RNS.Identity.remember(RNS.Identity.full_hash(ziel_hash + b"fundus-rueckkanal"), ziel_hash,
+                              identitaet.get_public_key())
+        log("Gegenstelle über Rückkanal bekannt:", ziel_hash.hex()[:8])
+
+
+def identitaet_finden(ziel_hash):
+    """Aus Ankündigung – oder aus dem LXMF-Rückkanal: Wer uns direkt geschrieben
+    hat, weist sich danach auf der Verbindung aus (R947). Ohne das ging die
+    Antwort an den, der den Chat begonnen hatte, erst nach dessen nächster
+    Ankündigung (bis 30 min, über Funk auch gar nicht)."""
+    import RNS
+    ident = RNS.Identity.recall(ziel_hash)
+    if ident is not None:
+        return ident
+    with LOCK:
+        router = [r for r, _ in ROUTER.values()]
+    for r in router:
+        link = getattr(r, "backchannel_links", {}).get(ziel_hash)
+        if link is not None:
+            try:
+                ident = link.get_remote_identity()
+            except Exception:
+                ident = None
+            if ident is not None:
+                merken(ziel_hash, ident)
+                return ident
+    return None
 WARTE_MAX = 24 * 3600
 
 
@@ -380,7 +430,7 @@ def senden(fid, an, text):
     mid = os.urandom(8).hex()
     e = {"id": mid, "richtung": "aus", "mit": an, "text": text[:4000], "zeit": int(time.time()),
          "status": "unterwegs", "name": (GEHOERT.get(an) or {}).get("name", "")}
-    if RNS.Identity.recall(bytes.fromhex(an)) is None:
+    if identitaet_finden(bytes.fromhex(an)) is None:
         # Über Funk kommen Ankündigungen verzögert oder gar nicht an: Nachricht
         # vormerken und zustellen, sobald die Gegenstelle zu hören ist.
         e["status"] = "wartet"
@@ -405,7 +455,7 @@ def warteschlange():
         for eintrag in liste:
             fid, an, text, mid, seit = eintrag
             ziel = bytes.fromhex(an)
-            if RNS.Identity.recall(ziel) is not None:
+            if identitaet_finden(ziel) is not None:
                 with LOCK:
                     if eintrag in WARTEND:
                         WARTEND.remove(eintrag)
@@ -431,7 +481,7 @@ def _abschicken(fid, an, text, mid):
     import LXMF
     with LOCK:
         router, quelle = ROUTER[fid]
-    ident = RNS.Identity.recall(bytes.fromhex(an))
+    ident = identitaet_finden(bytes.fromhex(an))
     ziel = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
     lxm = LXMF.LXMessage(ziel, quelle, text, title="", desired_method=LXMF.LXMessage.DIRECT)
     lxm.try_propagation_on_fail = False

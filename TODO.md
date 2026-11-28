@@ -33,6 +33,20 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R948:** Logo einheitlich in den Proportionen von static/logo.svg (Quartett):
+      zusätzliche dicke Außenringe entfernt in Navigationsleiste (7), favicon.svg (13),
+      icon.svg (5), icon-maskable.svg (6). icon-192.png und badge-96.png neu gerendert.
+- [x] **R947:** Funkchat: Antwort an den, der das Gespräch begonnen hat, blieb auf
+      „wartet“, solange dessen Ankündigung nicht gehört wurde (über Funk bis 30 min
+      oder nie). Jetzt wird die Identität aus dem LXMF-Rückkanal (Absender weist
+      sich nach der Zustellung aus) dauerhaft gemerkt und für die Antwort genutzt;
+      bei unbekanntem Absender zusätzlich Pfadanfrage. Nachgestellt mit R946
+      (Antwort hängt) und R947 (zugestellt).
+- [x] **R946:** setup-lora.sh hing bei pip (cryptography wurde auf dem Pi aus dem
+      Quelltext gebaut): cryptography/pyserial jetzt aus Debian (apt), venv mit
+      --system-site-packages, pip nur für rns/lxmf, --only-binary=cryptography,
+      Zeitlimits, Warten auf apt-Sperre, Fortschrittsmeldungen. Alte venv wird
+      ersetzt.
 - [x] **R945:** Funk über LoRa: Funkdienst fundus-rns (tools/fundus-rns.py, Python,
       Reticulum 1.6 + LXMF 1.3 in /opt/fundus/rns-venv) für RNode-Module (Heltec V3).
       RNode-Erkennung per KISS-Detect, Konfiguration aus Admin → Funk (SRD-Grenzen

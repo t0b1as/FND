@@ -25,15 +25,43 @@ if [ -z "$geraet" ] && [ ! -x "$VENV/bin/python" ] && [ "$AUTO" -eq 1 ]; then
 fi
 echo "   Funk (LoRa): ${geraet:-kein Modul eingesteckt, Einrichtung bleibt erhalten}"
 
-if ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
-  echo "   python3-venv installieren …"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-venv >/dev/null 2>&1 || ende "python3-venv nicht installierbar – von Hand: sudo apt install python3-venv"
+# R946: cryptography und pyserial fertig aus Debian – pip müsste cryptography
+# auf dem Pi sonst (v. a. 32-Bit) mit Rust aus dem Quelltext bauen, was
+# Stunden dauert oder scheitert. Die Umgebung darf die Systempakete nutzen;
+# pip lädt dann nur noch rns und lxmf (reines Python).
+apt_wartet() {
+  local n=0
+  while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+    [ $n -eq 0 ] && echo "   apt ist gerade beschäftigt (automatische Updates?) – warte …"
+    n=$((n+1)); [ $n -gt 120 ] && return 1
+    sleep 5
+  done
+  return 0
+}
+fehlt=""
+python3 -c 'import venv, ensurepip' >/dev/null 2>&1 || fehlt="$fehlt python3-venv"
+python3 -c 'import cryptography' >/dev/null 2>&1 || fehlt="$fehlt python3-cryptography"
+python3 -c 'import serial' >/dev/null 2>&1 || fehlt="$fehlt python3-serial"
+if [ -n "$fehlt" ]; then
+  echo "   Pakete installieren:$fehlt …"
+  apt_wartet || ende "apt bleibt belegt – später erneut: sudo bash $0"
+  DEBIAN_FRONTEND=noninteractive timeout 900 apt-get install -y -q $fehlt >/tmp/fundus-rns-apt.log 2>&1 \
+    || ende "Installation von$fehlt fehlgeschlagen – Protokoll: /tmp/fundus-rns-apt.log"
+fi
+# Umgebung ohne Zugriff auf die Systempakete (R945) neu anlegen.
+if [ -x "$VENV/bin/python" ] && ! grep -q '^include-system-site-packages *= *true' "$VENV/pyvenv.cfg" 2>/dev/null; then
+  echo "   Python-Umgebung wird neu angelegt (nutzt jetzt die Systempakete)"
+  pkill -f "$VENV/bin/pip" 2>/dev/null
+  rm -rf "$VENV"
 fi
 if [ ! -x "$VENV/bin/python" ]; then
-  python3 -m venv "$VENV" || ende "Python-Umgebung nicht anlegbar"
+  echo "   Python-Umgebung anlegen …"
+  python3 -m venv --system-site-packages "$VENV" || ende "Python-Umgebung nicht anlegbar"
 fi
-# Feste Hauptversionen: Ein Sprung auf rns 2.x käme nur mit einem Fundus-Update.
-if ! "$VENV/bin/pip" install -q --disable-pip-version-check "rns>=1.6.1,<2" "lxmf>=1.3.1,<2" "pyserial>=3.5" >/tmp/fundus-rns-pip.log 2>&1; then
+echo "   Reticulum und LXMF installieren (pip) …"
+# --only-binary für cryptography: lieber abbrechen als stundenlang bauen.
+if ! timeout 900 "$VENV/bin/pip" install -q --disable-pip-version-check --prefer-binary --only-binary=cryptography \
+     "rns>=1.6.1,<2" "lxmf>=1.3.1,<2" >/tmp/fundus-rns-pip.log 2>&1; then
   ende "Reticulum nicht installierbar (Internet?) – Protokoll: /tmp/fundus-rns-pip.log"
 fi
 echo "   Reticulum $("$VENV/bin/python" -c 'import importlib.metadata as m; print(m.version("rns"), "· LXMF", m.version("lxmf"))' 2>/dev/null)"
