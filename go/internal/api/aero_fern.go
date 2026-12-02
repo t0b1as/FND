@@ -39,6 +39,7 @@ type flugFernAnfrage struct {
 	Bilder   string `json:"bilder,omitempty"`  // R885: fotos_ki | fotos | ki | keine
 	Bekannt  bool   `json:"bekannt,omitempty"` // R885: unbekannte Typen ausblenden
 	Anzahl   string `json:"anzahl,omitempty"`  // R890: 32 oder 64 Karten
+	Airline  bool   `json:"airline,omitempty"` // R951: Bilder in den Farben der Airline
 	Tag      string `json:"tag,omitempty"`
 	Von      string `json:"von,omitempty"`
 	Bis      string `json:"bis,omitempty"`
@@ -87,6 +88,9 @@ func (a flugFernAnfrage) pfad() (string, bool) {
 		}
 		if a.Anzahl == "32" {
 			q.Set("anzahl", "32")
+		}
+		if a.Airline {
+			q.Set("airline", "1")
 		}
 		return "/api/v1/aeronautik/quartett?" + q.Encode(), true
 	case "typen":

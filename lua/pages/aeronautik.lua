@@ -178,8 +178,9 @@ return function()
       <option value="fotos">Nur freie Fotos (Wikimedia Commons)</option>
       <option value="ki">Alle Bilder von der KI</option>
       <option value="keine">Keine Bilder (Silhouetten)</option></select>
-    <label><input type="checkbox" id="ae-q-bekannt"> Unbekannte Flugzeugtypen ausblenden</label></div>
-  <div class="ae-hinweis" style="margin:-2px 0 4px">Freie Fotos: nur frei lizenziert, Urheber steht auf der Karte. KI-Bilder: vom Sprachmodell beschrieben und von ComfyUI gemalt, je Typ einmal im Hintergrund, auf der Karte als „KI-erzeugt, kein Foto“ gekennzeichnet. Fehlt ein Bild, bleibt die Silhouette.</div>
+    <label><input type="checkbox" id="ae-q-bekannt"> Unbekannte Flugzeugtypen ausblenden</label>
+    <label title="Fotos nur, wenn sie die Airline des Flugzeugs zeigen; sonst malt die KI den Typ in deren Farben"><input type="checkbox" id="ae-q-airline" checked> In den Farben der Airline</label></div>
+  <div class="ae-hinweis" style="margin:-2px 0 4px">Freie Fotos: nur frei lizenziert, Urheber steht auf der Karte. KI-Bilder: vom Sprachmodell beschrieben und von ComfyUI gemalt, je Typ einmal im Hintergrund, auf der Karte als „KI-erzeugt, kein Foto“ gekennzeichnet. „In den Farben der Airline“: bei Linienflugzeugen nur Fotos, die diese Airline zeigen, sonst ein KI-Bild in ihrer Lackierung (die KI trifft Farben und Leitwerk meist, Schriftzüge oft nicht). Fehlt ein Bild, bleibt die Silhouette.</div>
   <div class="ae-hinweis" id="ae-q-meldung"></div>
   <div class="zeile" style="margin-top:10px"><button type="button" class="btn-sm" id="ae-q-typen-auf">Typen &amp; Bilder durchsehen</button>
     <span id="ae-q-typen-leiste" style="display:none;gap:8px;align-items:center;flex-wrap:wrap">
@@ -834,7 +835,7 @@ return function()
     knopf.disabled = true; $('ae-q-meldung').textContent = 'Werte Rekorde aus und schlage Flugzeugtypen nach …';
     var bilder = $('ae-q-bilder').value, bekannt = $('ae-q-bekannt').checked;
     if (bilder !== 'keine') $('ae-q-meldung').textContent = 'Werte Rekorde aus, schlage Typen nach und suche Bilder – beim ersten Mal bis zu einer Minute …';
-    fetch('/api/v1/aeronautik/quartett?zeitraum=' + zeitraum + '&datum=' + datum + '&bilder=' + bilder + (bekannt ? '&bekannt=1' : '') + '&anzahl=' + anzahl, { credentials: 'same-origin' })
+    fetch('/api/v1/aeronautik/quartett?zeitraum=' + zeitraum + '&datum=' + datum + '&bilder=' + bilder + (bekannt ? '&bekannt=1' : '') + ($('ae-q-airline').checked ? '&airline=1' : '') + '&anzahl=' + anzahl, { credentials: 'same-origin' })
       .then(function(r){ return r.json(); }).then(function(d){
         if (d.error) throw new Error(d.error);
         if (!d.karten || !d.karten.length) throw new Error(d.hinweis || 'Keine Daten für diesen Zeitraum.');

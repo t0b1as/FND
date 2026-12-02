@@ -51,6 +51,14 @@ type mailSub struct {
 	CodeAt    int64  `json:"code_at,omitempty"`
 	Messages  bool   `json:"messages"`
 	Trades    bool   `json:"trades"`
+	// R952: Newsletter des Betreibers – nur mit ausdrücklicher Einwilligung.
+	// Die Adresse ist per Code bestätigt (Double-Opt-in); Zeitpunkt und Text
+	// der Einwilligung werden als Nachweis aufbewahrt.
+	Newsletter       bool   `json:"newsletter,omitempty"`
+	NewsletterWunsch bool   `json:"newsletter_wunsch,omitempty"` // angehakt, Adresse noch nicht bestätigt
+	NewsletterAt     int64  `json:"newsletter_at,omitempty"`
+	NewsletterText   string `json:"newsletter_text,omitempty"`
+	AbmeldeToken     string `json:"abmelde_token,omitempty"`
 }
 
 type mailService struct {
@@ -111,6 +119,11 @@ func validEmail(a string) bool {
 
 // send stellt eine Nachricht über den SMTP-Zugang des Betreibers zu.
 func (ms *mailService) send(to, subject, body string) error {
+	return ms.sendMit(to, subject, body, "")
+}
+
+// sendMit: wie send, mit zusätzlichen Kopfzeilen (je Zeile mit \r\n abgeschlossen).
+func (ms *mailService) sendMit(to, subject, body, extra string) error {
 	ms.mu.Lock()
 	cfg := ms.cfg
 	ms.mu.Unlock()
@@ -129,7 +142,7 @@ func (ms *mailService) send(to, subject, body string) error {
 	msg := "From: Fundus <" + cfg.From + ">\r\n" +
 		"To: " + to + "\r\n" +
 		"Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n" +
-		"Date: " + time.Now().Format(time.RFC1123Z) + "\r\n" +
+		"Date: " + time.Now().Format(time.RFC1123Z) + "\r\n" + extra +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=utf-8\r\n" +
 		"Content-Transfer-Encoding: 8bit\r\n\r\n" + body
@@ -266,12 +279,18 @@ func (s *Server) registerMailRoutes() {
 	g.POST("/confirm", s.mailConfirm)     // Code bestätigen
 	g.POST("/prefs", s.mailPrefs)         // Arten ein/aus
 	g.POST("/remove", s.mailRemove)       // Adresse löschen
+	g.POST("/newsletter", s.newsletterWahl) // R952: Newsletter ein/aus
+	g.GET("/abmelden", s.newsletterAbmeldenSeite)
+	g.POST("/abmelden", s.newsletterAbmelden) // auch One-Click (RFC 8058)
 
 	a := s.router.Group("/api/v1/admin/mail")
 	a.Use(s.adminAuthMiddleware())
 	a.GET("/config", s.mailConfigGet)   // SMTP-Zugang (ohne Passwort)
 	a.POST("/config", s.mailConfigSet)  // SMTP-Zugang setzen
 	a.POST("/test", s.mailConfigTest)   // Testmail an eine Adresse
+	a.GET("/newsletter", s.newsletterUebersicht)
+	a.GET("/newsletter.csv", s.newsletterCSV)
+	a.POST("/newsletter/senden", s.newsletterSenden)
 }
 
 func sixDigitCode() string {
@@ -303,7 +322,9 @@ func (s *Server) mailStatus(c *gin.Context) {
 		out["confirmed"] = sub.Confirmed
 		out["messages"] = sub.Messages
 		out["trades"] = sub.Trades
+		out["newsletter"] = sub.Newsletter || sub.NewsletterWunsch
 	}
+	out["newsletter_text"] = newsletterEinwilligung
 	c.JSON(http.StatusOK, out)
 }
 
@@ -315,7 +336,8 @@ func (s *Server) mailSubscribe(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Address string `json:"address"`
+		Address    string `json:"address"`
+		Newsletter bool   `json:"newsletter"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || !validEmail(req.Address) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bitte eine gültige E-Mail-Adresse angeben."})
@@ -328,7 +350,8 @@ func (s *Server) mailSubscribe(c *gin.Context) {
 		return
 	}
 	code := sixDigitCode()
-	ms.subs[fid] = mailSub{Address: strings.TrimSpace(req.Address), Code: code, CodeAt: time.Now().Unix(), Messages: true, Trades: true}
+	ms.subs[fid] = mailSub{Address: strings.TrimSpace(req.Address), Code: code, CodeAt: time.Now().Unix(), Messages: true, Trades: true,
+		NewsletterWunsch: req.Newsletter}
 	ms.saveSubsLocked()
 	addr := strings.TrimSpace(req.Address)
 	ms.mu.Unlock()
@@ -366,6 +389,9 @@ func (s *Server) mailConfirm(c *gin.Context) {
 		return
 	}
 	sub.Confirmed, sub.Code = true, ""
+	if sub.NewsletterWunsch { // R952: Einwilligung gilt ab der Bestätigung
+		newsletterEinwilligen(&sub)
+	}
 	ms.subs[fid] = sub
 	ms.saveSubsLocked()
 	c.JSON(http.StatusOK, gin.H{"ok": true})

@@ -26,7 +26,7 @@ import (
 	"github.com/fundus/node/internal/llm"
 )
 
-type kiTypAuftrag struct{ Suche, Hersteller, Typ, ICAO, Klasse string }
+type kiTypAuftrag struct{ Suche, Hersteller, Typ, ICAO, Klasse, Airline string }
 
 type kiTypStand struct {
 	Offen  int    `json:"offen"`
@@ -88,6 +88,14 @@ func (s *Server) kiTypBeschreibung(ctx context.Context, a kiTypAuftrag) string {
 	}
 	vorlage := "realistic photograph of a " + name + " aircraft (" + KLASSE_EN[a.Klasse] + "), side view, in flight, " +
 		"clear blue sky, plain white livery without logos or text, sharp detail, natural light"
+	lack, lackKurz := "Plain white livery without any logos or text.", ", plain white livery, no logos, no text"
+	if a.Airline != "" { // R950: in den Farben der Airline
+		al := reKiPrompt.ReplaceAllString(a.Airline, " ")
+		vorlage = "realistic photograph of a " + name + " aircraft (" + KLASSE_EN[a.Klasse] + ") in " + al + " livery, side view, in flight, " +
+			"clear blue sky, " + al + " airline colors and tail design, sharp detail, natural light"
+		lack = "Painted in the livery of the airline " + al + ": describe its typical fuselage colors, tail design and colors, and the airline name on the fuselage."
+		lackKurz = ", in " + al + " airline livery"
+	}
 	if s.analyzer == nil {
 		return vorlage
 	}
@@ -100,7 +108,7 @@ func (s *Server) kiTypBeschreibung(ctx context.Context, a kiTypAuftrag) string {
 		"prompt": "Write ONE English Stable Diffusion prompt (max 60 words) for a realistic photograph of the aircraft type \"" + name +
 			"\" (ICAO code " + a.ICAO + ") in flight, side view, against a clear sky. Describe its characteristic visual features " +
 			"precisely: number and position of engines, wing position and shape, tail shape, fuselage length, landing gear. " +
-			"Plain white livery without any logos or text. Reply with the prompt only, no quotes, no explanation."}
+			lack + " Reply with the prompt only, no quotes, no explanation."}
 	if llm.IstDenkmodell(modell) {
 		anfrage["think"] = false
 	}
@@ -129,7 +137,7 @@ func (s *Server) kiTypBeschreibung(ctx context.Context, a kiTypAuftrag) string {
 		text = text[:600]
 	}
 	// R884: Der Typname steht immer vorn – das Sprachmodell ergänzt nur Merkmale.
-	return "realistic photograph of a " + name + " aircraft, " + text + ", plain white livery, no logos, no text"
+	return "realistic photograph of a " + name + " aircraft, " + text + lackKurz
 }
 
 // kiTypBildArbeiter: Aufträge nacheinander abarbeiten (die Grafikkarte kann

@@ -368,6 +368,22 @@ ngx.print([[
     </div>
     <p class="meta" id="ml-cfg-out"></p>
   </div>
+  <div class="set-body" id="nl-box" style="border-top:1px solid var(--border,#ddd);margin-top:6px">
+    <div style="font-size:14px;font-weight:600;margin-bottom:4px">Newsletter</div>
+    <p class="meta">Nur an Nutzer, die ihn ausdrücklich bestellt und ihre Adresse per Code bestätigt haben (Double-Opt-in, Zeitpunkt und Wortlaut gespeichert).
+    Jede Ausgabe bekommt einen Abmeldelink und Abmelden mit einem Klick im Mailprogramm. Versand im Hintergrund, eine Mail alle 3 s.</p>
+    <p class="meta" id="nl-zahl">Lade …</p>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <input type="text" id="nl-betreff" maxlength="200" placeholder="Betreff">
+      <textarea id="nl-text" rows="8" placeholder="Text (reiner Text, Links einfach ausschreiben)"></textarea>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn btn-outline" id="nl-test" style="width:auto">Testausgabe an mich</button>
+      <button class="btn" id="nl-los" style="width:auto">An alle Abonnenten senden</button>
+      <a class="btn btn-outline" href="/api/v1/admin/mail/newsletter.csv" style="width:auto">Einwilligungen (CSV)</a>
+    </div>
+    <p class="meta" id="nl-out"></p>
+  </div>
 </div>
 <script>
 (function(){
@@ -406,6 +422,35 @@ ngx.print([[
     this.disabled = false;
   };
   load();
+  // R952: Newsletter
+  var nlTimer = null;
+  async function nlLaden(){
+    try {
+      var d = await api('GET', '/api/v1/admin/mail/newsletter'), st = d.stand || {};
+      el('nl-zahl').textContent = d.abonnenten + ' Abonnent(en) von ' + d.adressen + ' bestätigten Adressen.' +
+        (d.base_url ? '' : ' ⚠ Öffentliche Adresse fehlt – ohne sie kein Abmeldelink, kein Versand.');
+      if (st.laeuft) el('nl-out').textContent = '⏳ „' + st.betreff + '“: ' + st.gesendet + ' von ' + st.gesamt + ' versendet' + (st.fehler ? ', ' + st.fehler + ' Fehler' : '');
+      else if (st.ende) el('nl-out').textContent = '✓ „' + st.betreff + '“: ' + st.gesendet + ' von ' + st.gesamt + ' versendet' + (st.fehler ? ', ' + st.fehler + ' Fehler (zuletzt ' + st.letzter_fehler + ')' : '') + '.';
+      clearTimeout(nlTimer); if (st.laeuft) nlTimer = setTimeout(nlLaden, 4000);
+    } catch(e){ el('nl-zahl').textContent = '✗ ' + e.message; }
+  }
+  function nlDaten(test){ return {betreff: el('nl-betreff').value.trim(), text: el('nl-text').value, test: test, an: test ? (el('ml-from').value || '') : ''}; }
+  el('nl-test').onclick = async function(){
+    var out = el('nl-out'), an = prompt('Testausgabe an welche Adresse?', el('ml-from').value || '');
+    if (an === null) return;
+    this.disabled = true; out.textContent = '⏳ Sende …';
+    try { var b = nlDaten(true); b.an = an; var d = await api('POST', '/api/v1/admin/mail/newsletter/senden', b); out.textContent = '✓ Testausgabe an ' + d.test + ' versendet.'; }
+    catch(e){ out.textContent = '✗ ' + e.message; }
+    this.disabled = false;
+  };
+  el('nl-los').onclick = async function(){
+    if (!confirm('Newsletter jetzt an alle Abonnenten senden?')) return;
+    var out = el('nl-out'); this.disabled = true;
+    try { var d = await api('POST', '/api/v1/admin/mail/newsletter/senden', nlDaten(false)); out.textContent = '⏳ Versand an ' + d.gesamt + ' Abonnent(en) gestartet …'; setTimeout(nlLaden, 1500); }
+    catch(e){ out.textContent = '✗ ' + e.message; }
+    this.disabled = false;
+  };
+  nlLaden();
 })();
 </script>
 

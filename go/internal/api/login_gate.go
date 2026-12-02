@@ -74,6 +74,8 @@ var gateOffenAlle = []string{
 	"/api/v1/marktplatz/paypal",
 	// Quartett-Druckdatei: digitales Goodie für jeden (R920).
 	"/api/v1/aeronautik/druckdatei",
+	// R952: Newsletter abbestellen per Link aus der Mail (Token statt Anmeldung).
+	"/api/v1/mail/abmelden",
 }
 
 func gateIstLesbar(methode, pfad string) bool {

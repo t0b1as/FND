@@ -696,6 +696,7 @@ func (s *Server) flugStarten() {
 		takt := time.NewTicker(time.Second)
 		defer takt.Stop()
 		var schreiben, meta, aufraeumen time.Time
+		var ohneDaten, angestossen time.Time
 		for jetzt := range takt.C {
 			flugMu.Lock()
 			neuLesen := jetzt.Sub(flugEinstZeit) >= 5*time.Second
@@ -712,6 +713,25 @@ func (s *Server) flugStarten() {
 			flugMu.Unlock()
 			if an && quelle != "sbs" {
 				s.flugErsatzTakt(jetzt) // kein Datenstrom: jede Sekunde das Bild
+			}
+			// R949: Aufzeichnung an, Empfänger vorhanden, aber 3 min lang keine
+			// Daten (typisch nach einem Neustart, wenn der Stick beim Start des
+			// Decoders noch nicht bereit war) → Funkmodus neu anwenden lassen.
+			if an && quelle != "sbs" && s.aeroLokal() == nil && s.flugEmpfaengerErwartet() {
+				if ohneDaten.IsZero() {
+					ohneDaten = jetzt
+				} else if jetzt.Sub(ohneDaten) >= 3*time.Minute && jetzt.Sub(angestossen) >= 10*time.Minute {
+					angestossen = jetzt
+					if err := s.flugEmpfaengerAnstossen(); err != nil {
+						if s.log != nil {
+							s.log.Warn("Flugdaten: Empfänger nicht angestoßen", zap.Error(err))
+						}
+					} else if s.log != nil {
+						s.log.Info("Flugdaten: seit 3 min keine Daten – Empfänger (readsb) wird neu gestartet")
+					}
+				}
+			} else {
+				ohneDaten = time.Time{}
 			}
 			if an && jetzt.Sub(meta) >= 10*time.Second {
 				s.flugMetaNachtragen(jetzt)
@@ -757,6 +777,45 @@ func (s *Server) flugStarten() {
 			time.Sleep(30 * time.Second)
 		}
 	})
+}
+
+// flugEmpfaengerErwartet (R949): Sollte hier readsb Flugdaten liefern?
+// Flugzeug-Modus gewählt, ein Empfänger eingerichtet, kein Satellitenüberflug.
+func (s *Server) flugEmpfaengerErwartet() bool {
+	if b, err := os.ReadFile(s.funkModusDatei()); err == nil {
+		if m := strings.TrimSpace(string(b)); m != "" && m != "adsb" {
+			return false // Stick hört gerade Funknachrichten oder Schiffe
+		}
+	}
+	if _, err := os.Stat("/run/fundus-funk/meteor.lock"); err == nil {
+		return false
+	}
+	if funkHatStick() {
+		return true
+	}
+	for _, p := range []string{"/usr/bin/readsb", "/usr/local/bin/readsb"} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// flugEmpfaengerAnstossen (R949): Moduswahl unverändert neu schreiben – der
+// Pfadwächter fundus-funk.path startet daraufhin funk-modus.sh mit Root-
+// Rechten, das readsb neu startet (der Node selbst darf das nicht).
+func (s *Server) flugEmpfaengerAnstossen() error {
+	pfad := s.funkModusDatei()
+	modus := "adsb"
+	if b, err := os.ReadFile(pfad); err == nil {
+		if m := strings.TrimSpace(string(b)); m != "" {
+			modus = m
+		}
+	}
+	if err := os.WriteFile(pfad+".neu", []byte(modus+"\n"), 0o664); err != nil {
+		return err
+	}
+	return os.Rename(pfad+".neu", pfad)
 }
 
 // ── Schnittstellen ───────────────────────────────────────────────────────────

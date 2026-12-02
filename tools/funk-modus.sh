@@ -41,14 +41,22 @@ done
 sleep 1
 
 fehler=""
+aktiv=false
 if systemctl cat "$dienst" >/dev/null 2>&1; then
-  systemctl restart "$dienst" 2>/dev/null || fehler="$dienst startet nicht"
+  # R949: Beim Systemstart ist der Stick oft noch nicht bereit, oder der
+  # Decoder bricht beim ersten Versuch ab – dann blieb die Aufzeichnung bis
+  # zum nächsten Moduswechsel ohne Daten. Bis zu 2 Minuten lang neu versuchen.
+  for versuch in 1 2 3 4 5 6 7 8; do
+    systemctl restart "$dienst" 2>/dev/null
+    sleep 3
+    if systemctl is-active --quiet "$dienst"; then aktiv=true; break; fi
+    echo "Funkmodus: $dienst läuft noch nicht (Versuch $versuch) – neuer Versuch in 12 s"
+    sleep 12
+    [ -f "$STATUS_DIR/meteor.lock" ] && break   # Satellit hat übernommen
+  done
 else
   fehler="$dienst ist nicht installiert"
 fi
-sleep 3
-aktiv=false
-systemctl is-active --quiet "$dienst" && aktiv=true
 [ "$aktiv" = false ] && [ -z "$fehler" ] && fehler="$dienst läuft nicht (journalctl -u $dienst)"
 
 printf '{"modus":"%s","dienst":"%s","aktiv":%s,"seit":%s,"fehler":"%s"}\n' \

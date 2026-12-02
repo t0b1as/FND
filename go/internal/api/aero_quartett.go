@@ -55,7 +55,7 @@ func (s *Server) flugQuartett(c *gin.Context) {
 	}
 	zeitraum, datum := c.Query("zeitraum"), c.Query("datum")
 	if !s.flugLokal() && s.flugWeiterleiten(c, flugFernAnfrage{Art: "quartett", Zeitraum: zeitraum, Datum: datum, Fotos: c.Query("fotos") == "1", KIBilder: c.Query("kibilder") == "1",
-		Bilder: c.Query("bilder"), Bekannt: c.Query("bekannt") == "1", Anzahl: c.Query("anzahl")}, 90*time.Second) {
+		Bilder: c.Query("bilder"), Bekannt: c.Query("bekannt") == "1", Anzahl: c.Query("anzahl"), Airline: c.Query("airline") == "1"}, 90*time.Second) {
 		return // R879: vom Pi mit Empfänger
 	}
 	tabelle, titel, code, ok := quartettZeitraum(zeitraum, datum)
@@ -131,6 +131,7 @@ func (s *Server) flugQuartett(c *gin.Context) {
 	// ki = alle von der KI · keine = Silhouetten. Foto und KI-Bild liegen
 	// getrennt in der Tabelle; „alle von der KI“ überschreibt also kein Foto.
 	modus := quartettBildModus(c)
+	mitLackierung := c.Query("airline") == "1" // R951: Bilder in den Farben der Airline (wahlweise)
 	aenderungen := map[string][]func(*flugSumme){} // je Flugzeug: was in die Tabelle soll
 	merken := func(hex string, f func(*flugSumme)) { aenderungen[hex] = append(aenderungen[hex], f) }
 	kiAusstehend, kiOhneComfy := 0, false
@@ -165,30 +166,85 @@ func (s *Server) flugQuartett(c *gin.Context) {
 					})
 				}
 				q := typBildSuche(su.Hersteller, su.Typ, su.ICAO)
-				// R891: Der Zwischenspeicher ist maßgeblich – ein von Hand gewähltes
-				// Foto oder eine Sperre gilt auch für ältere Tabellen.
-				if b := s.typBildCache(q); q != "" && b != nil && !b.KI && (b.Manuell || b.Datei != "") {
-					if b.Datei == "" {
-						su.Foto = nil
-					} else if su.Foto == nil || su.Foto.Datei != b.Datei || su.Foto.Credit != b.Credit() {
+				// R950: Bei Linienflugzeugen muss das Foto die Airline zeigen –
+				// gesucht wird „Airline | Typ“, sonst malt die KI deren Farben.
+				airline := ""
+				if q != "" && mitLackierung {
+					airline = quartettAirline(su)
+				}
+				// R951: Lackierung abgewählt → KI-Bild in Airline-Farben durch das
+				// allgemeine Typbild ersetzen (echte Airline-Fotos bleiben).
+				if !mitLackierung && q != "" && su.KIFoto != nil && !strings.HasPrefix(su.KIFoto.Datei, typBildSchluessel(q)+"-ki.") {
+					su.KIFoto = nil
+				}
+				qa := typAirlineSuche(airline, q)
+				vonTyp := func(f *flugFoto, ki bool) bool { // allgemeines Typbild (fremde Farben)?
+					if f == nil || airline == "" {
+						return false
+					}
+					endung := "."
+					if ki {
+						endung = "-ki."
+					}
+					return strings.HasPrefix(f.Datei, typBildSchluessel(q)+endung)
+				}
+				bt := s.typBildCache(q)
+				handFoto := q != "" && bt != nil && bt.Manuell && bt.Datei != ""
+				gesperrt := q != "" && bt != nil && bt.Manuell && bt.Datei == ""
+				if airline != "" && !handFoto && vonTyp(su.Foto, false) {
+					alt := su.Foto.Datei
+					su.Foto = nil
+					merken(su.Hex, func(z *flugSumme) {
+						if z.Foto != nil && z.Foto.Datei == alt {
+							z.Foto = nil
+						}
+					})
+				}
+				if airline != "" && vonTyp(su.KIFoto, true) {
+					alt := su.KIFoto.Datei
+					su.KIFoto = nil
+					merken(su.Hex, func(z *flugSumme) {
+						if z.KIFoto != nil && z.KIFoto.Datei == alt {
+							z.KIFoto = nil
+						}
+					})
+				}
+				setzeFoto := func(b *typBild) {
+					if su.Foto == nil || su.Foto.Datei != b.Datei || su.Foto.Credit != b.Credit() {
 						f := &flugFoto{Datei: b.Datei, Credit: b.Credit()}
 						su.Foto = f
 						merken(su.Hex, func(z *flugSumme) { z.Foto = f })
 					}
 				}
+				// R891: Der Zwischenspeicher ist maßgeblich – ein von Hand gewähltes
+				// Foto oder eine Sperre gilt auch für ältere Tabellen.
+				if gesperrt {
+					su.Foto = nil
+				} else if handFoto {
+					setzeFoto(bt)
+				} else if b := s.typBildCache(qa); qa != "" && b != nil && !b.KI && b.Datei != "" {
+					setzeFoto(b)
+				}
 				// Foto (außer bei „alle von der KI“)
-				if gesperrt := s.typBildCache(q); gesperrt != nil && gesperrt.Manuell && gesperrt.Datei == "" {
+				if gesperrt {
 					// von Hand gesperrt: kein Foto, nicht erneut suchen
-				} else if modus != "ki" && !vorhanden(su.Foto) && q != "" {
-					b, ok := jeSuche[q]
+				} else if modus != "ki" && !vorhanden(su.Foto) && qa != "" {
+					b, ok := jeSuche[qa]
 					if !ok {
-						b = s.typBildHolen(q, time.Now().Before(frist))
-						jeSuche[q] = b
+						b = s.typBildHolen(qa, time.Now().Before(frist))
+						jeSuche[qa] = b
+					}
+					// Nur Fotos (ohne KI): lieber ein Typfoto in fremden Farben als keins.
+					if (b == nil || b.Datei == "") && airline != "" && modus == "fotos" {
+						if b2, ok := jeSuche[q]; ok {
+							b = b2
+						} else {
+							b = s.typBildHolen(q, time.Now().Before(frist))
+							jeSuche[q] = b
+						}
 					}
 					if b != nil && b.Datei != "" && !b.KI {
-						f := &flugFoto{Datei: b.Datei, Credit: b.Credit()}
-						su.Foto = f
-						merken(su.Hex, func(z *flugSumme) { z.Foto = f })
+						setzeFoto(b)
 					}
 				}
 				if modus != "ki" && vorhanden(su.Foto) {
@@ -200,13 +256,13 @@ func (s *Server) flugQuartett(c *gin.Context) {
 					continue
 				}
 				if !vorhanden(su.KIFoto) {
-					if ki := s.kiTypBildCache(q); ki != nil {
+					if ki := s.kiTypBildCache(qa); ki != nil {
 						f := &flugFoto{Datei: ki.Datei, Credit: ki.Credit()}
 						su.KIFoto = f
 						merken(su.Hex, func(z *flugSumme) { z.KIFoto = f })
 					} else if s.kiBildLesen().aktiv() {
-						s.kiTypBildVormerken(kiTypAuftrag{Suche: q, Hersteller: su.Hersteller, Typ: su.Typ, ICAO: su.ICAO,
-							Klasse: aeroKlasse(su.ICAO, su.Typ)})
+						s.kiTypBildVormerken(kiTypAuftrag{Suche: qa, Hersteller: su.Hersteller, Typ: su.Typ, ICAO: su.ICAO,
+							Klasse: aeroKlasse(su.ICAO, su.Typ), Airline: airline})
 						kiAusstehend++
 					} else {
 						kiOhneComfy = true

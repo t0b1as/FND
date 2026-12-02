@@ -282,6 +282,9 @@ var reHTMLTags = regexp.MustCompile(`<[^>]*>`)
 // typBildSuchen: Wikipedia → Commons → herunterladen und ablegen.
 // Ein Ergebnis ohne Foto wird ebenfalls abgelegt (Datei leer).
 func (s *Server) typBildSuchen(q string) (*typBild, error) {
+	if airline, typ := typAirlineTeilen(q); airline != "" {
+		return s.typBildSuchenAirline(q, airline, typ) // R950
+	}
 	_ = os.MkdirAll(s.typBildOrdner(), 0o755)
 	schl := typBildSchluessel(q)
 	ergebnis := &typBild{Stand: time.Now().Unix()}

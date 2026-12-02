@@ -537,6 +537,7 @@
   // ── E-Mail-Benachrichtigungen (R557) ──────────────────────────────────────
   window.walletMail = async function(){
     const m = document.getElementById("wallet-menu"); if (m) m.remove();
+    const esc = function(t){ return String(t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
     const ov = walletCard("E-Mail-Benachrichtigungen",
       '<p class="wallet-hint">Zusätzlich zu Push: Hinweise bei neuen Nachrichten und abgeschlossenen Geschäften per E-Mail – auch ohne geöffnete App.</p>'+
       '<div id="ml-body">Lade …</div>');
@@ -553,10 +554,11 @@
       if (!d.available) { body.innerHTML = '<p class="wallet-hint">Der Betreiber dieses Nodes hat den E-Mail-Versand nicht eingerichtet.</p>'; return; }
       if (!d.address) {
         body.innerHTML = '<input class="wallet-input" id="ml-addr" type="email" placeholder="deine@mail.de" autocomplete="email">'+
+          '<label class="wallet-check" style="align-items:flex-start"><input type="checkbox" id="ml-nl-neu"> <span>Newsletter erhalten <span class="wallet-hint" style="display:block;margin:2px 0 0">' + esc(d.newsletter_text || '') + '</span></span></label>'+
           '<button class="wallet-submit" id="ml-sub">Adresse bestätigen lassen</button><p class="wallet-hint" id="ml-out"></p>';
         ov.querySelector('#ml-sub').onclick = async function(){
           const out = ov.querySelector('#ml-out'); this.disabled = true; out.textContent = '⏳ Code wird versendet …';
-          try { await api('POST', '/api/v1/mail/subscribe', {address: ov.querySelector('#ml-addr').value.trim()}); render(); }
+          try { await api('POST', '/api/v1/mail/subscribe', {address: ov.querySelector('#ml-addr').value.trim(), newsletter: ov.querySelector('#ml-nl-neu').checked}); render(); }
           catch(e){ out.textContent = '✗ ' + e.message; this.disabled = false; }
         };
         return;
@@ -577,6 +579,7 @@
       body.innerHTML = '<p class="wallet-hint">✓ Aktiv für <b>' + d.address + '</b></p>'+
         '<label class="wallet-check"><input type="checkbox" id="ml-msg"' + (d.messages ? ' checked' : '') + '> Nachrichten und Anrufe</label>'+
         '<label class="wallet-check"><input type="checkbox" id="ml-trd"' + (d.trades ? ' checked' : '') + '> Käufe, Verkäufe und Swaps</label>'+
+        '<label class="wallet-check" style="align-items:flex-start;margin-top:6px"><input type="checkbox" id="ml-nl"' + (d.newsletter ? ' checked' : '') + '> <span>Newsletter <span class="wallet-hint" style="display:block;margin:2px 0 0">' + esc(d.newsletter_text || '') + '</span></span></label>'+
         '<button type="button" class="wallet-linkbtn" id="ml-del" style="margin-top:10px">Adresse entfernen</button><p class="wallet-hint" id="ml-out"></p>';
       const save = async function(){
         const out = ov.querySelector('#ml-out');
@@ -584,6 +587,11 @@
         catch(e){ out.textContent = '✗ ' + e.message; }
       };
       ov.querySelector('#ml-msg').onchange = save; ov.querySelector('#ml-trd').onchange = save;
+      ov.querySelector('#ml-nl').onchange = async function(){
+        const out = ov.querySelector('#ml-out');
+        try { await api('POST', '/api/v1/mail/newsletter', {an: this.checked}); out.textContent = this.checked ? '✓ Newsletter bestellt' : '✓ Newsletter abbestellt'; }
+        catch(e){ out.textContent = '✗ ' + e.message; this.checked = !this.checked; }
+      };
       ov.querySelector('#ml-del').onclick = async function(){ if (!confirm('Adresse entfernen?')) return; await api('POST', '/api/v1/mail/remove'); render(); };
     }
     render();

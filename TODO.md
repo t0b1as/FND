@@ -33,6 +33,31 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R952:** Newsletter. Nutzer bestellen ihn mit eigenem, nicht vorausgewähltem Haken im
+      E-Mail-Dialog (beim Eintragen der Adresse oder später); gilt erst nach Bestätigung per
+      Code (Double-Opt-in), Zeitpunkt und Wortlaut gespeichert. Admin (Einstellungen →
+      E-Mail-Versand): Abonnentenzahl, Testausgabe, Versand an alle im Hintergrund (1 Mail/3 s,
+      Fortschritt), Einwilligungen als CSV. Jede Ausgabe mit Abmeldelink (Bestätigungsseite,
+      ohne Anmeldung, Token) und List-Unsubscribe/One-Click (RFC 8058). Adressen bleiben je Node.
+- [ ] Datenschutzerklärung/Nutzungsbedingungen um den Newsletter ergänzen (Zweck, Widerruf, Speicherdauer)
+- [x] **R951:** Airline-Lackierung im Quartett wahlweise: Haken „In den Farben der Airline“
+      (Standard an). Aus → nur Typ zählt wie vor R950; KI-Bilder in Airline-Farben werden
+      dann durch das allgemeine Typbild ersetzt, echte Airline-Fotos bleiben. Auch bei
+      Weiterleitung an den Empfänger-Pi.
+- [x] **R950:** Quartett-Fotos in den Farben der Airline (Karte 8D: Lufthansa-A321 mit
+      American-Airlines-Foto). Bei bekannter Airline sucht der Node auf Commons nach
+      „Airline + Typ“ und nimmt nur Dateien, deren Titel Airline und Modell nennen
+      (ohne Cockpit/Kabine/Triebwerk). Sonst KI-Bild des Typs in den Farben der Airline
+      (eigener Zwischenspeicher je Airline). Allgemeine Typfotos/weiße KI-Bilder auf
+      Airline-Karten werden ersetzt. Von Hand gewählte Typfotos und Sperren gelten weiter;
+      Modus „nur Fotos“ nimmt notfalls das Typfoto.
+- [ ] Commons-Treffer für Airline-Fotos an echten Tabellen prüfen
+- [x] **R949:** Flugdatenaufzeichnung nach Neustart: funk-modus.sh startet den Decoder
+      bis zu 2 min lang erneut (Stick beim Systemstart noch nicht bereit). Zusätzlich
+      Wächter im Node: Aufzeichnung an, Empfänger vorhanden, 3 min keine Daten →
+      Moduswahl neu schreiben, fundus-funk.path startet readsb neu (höchstens alle
+      10 min, nicht während eines Satellitenüberflugs).
+- [ ] Prüfen nach Neustart auf dem Pi: journalctl -u fundus-funk -u readsb -b
 - [x] **R948:** Logo einheitlich in den Proportionen von static/logo.svg (Quartett):
       zusätzliche dicke Außenringe entfernt in Navigationsleiste (7), favicon.svg (13),
       icon.svg (5), icon-maskable.svg (6). icon-192.png und badge-96.png neu gerendert.
