@@ -33,6 +33,9 @@ type kontoEintrag struct {
 	TOSVersion  string `json:"tos_version,omitempty"`
 	TOSZeit     int64  `json:"tos_zeit,omitempty"`
 	Wallet      string `json:"wallet,omitempty"`
+	// R953: Adressbuch/Newsletter – beim Anmelden gefragt: "ja" | "nein".
+	NLEntscheid string `json:"nl_entscheid,omitempty"`
+	NLZeit      int64  `json:"nl_zeit,omitempty"`
 }
 
 var (

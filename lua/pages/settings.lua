@@ -370,9 +370,11 @@ ngx.print([[
   </div>
   <div class="set-body" id="nl-box" style="border-top:1px solid var(--border,#ddd);margin-top:6px">
     <div style="font-size:14px;font-weight:600;margin-bottom:4px">Newsletter</div>
-    <p class="meta">Nur an Nutzer, die ihn ausdrücklich bestellt und ihre Adresse per Code bestätigt haben (Double-Opt-in, Zeitpunkt und Wortlaut gespeichert).
+    <p class="meta">Nur an Nutzer, die ihn ausdrücklich bestellt und ihre Adresse bestätigt haben (Double-Opt-in, Zeitpunkt und Wortlaut gespeichert) –
+    hier auf dem Node oder, beim Herausgeber, über das verteilte Adressbuch (Zustimmung nach der Anmeldung, auf jedem Node).
     Jede Ausgabe bekommt einen Abmeldelink und Abmelden mit einem Klick im Mailprogramm. Versand im Hintergrund, eine Mail alle 3 s.</p>
     <p class="meta" id="nl-zahl">Lade …</p>
+    <div class="meta" id="nl-netz" style="margin:6px 0 10px"></div>
     <div style="display:flex;flex-direction:column;gap:6px">
       <input type="text" id="nl-betreff" maxlength="200" placeholder="Betreff">
       <textarea id="nl-text" rows="8" placeholder="Text (reiner Text, Links einfach ausschreiben)"></textarea>
@@ -432,6 +434,26 @@ ngx.print([[
       if (st.laeuft) el('nl-out').textContent = '⏳ „' + st.betreff + '“: ' + st.gesendet + ' von ' + st.gesamt + ' versendet' + (st.fehler ? ', ' + st.fehler + ' Fehler' : '');
       else if (st.ende) el('nl-out').textContent = '✓ „' + st.betreff + '“: ' + st.gesendet + ' von ' + st.gesamt + ' versendet' + (st.fehler ? ', ' + st.fehler + ' Fehler (zuletzt ' + st.letzter_fehler + ')' : '') + '.';
       clearTimeout(nlTimer); if (st.laeuft) nlTimer = setTimeout(nlLaden, 4000);
+      // R953: verteiltes Adressbuch
+      var n = d.netz || {}, h = '<b>Verteiltes Adressbuch:</b> ' + (n.eintraege || 0) + ' versiegelte Einträge auf diesem Node. ';
+      if (n.herausgeber) {
+        h += 'Dieser Node ist <b>Herausgeber</b>: ' + (n.bestaetigt || 0) + ' bestätigt, ' + (n.unbestaetigt || 0) + ' warten auf den Klick in der Bestätigungsmail.' +
+          '<br>Öffentlicher Schlüssel: <code style="word-break:break-all">' + n.eigener_pub + '</code>' +
+          (n.eingebaut ? (n.passt ? ' ✓ im Release eingebaut.' : ' ⚠ Im Release steckt ein ANDERER Schlüssel – Einträge sind für diesen Node nicht lesbar.')
+                       : ' ⚠ Nicht im Release eingebaut.') +
+          '<br>Den privaten Schlüssel enthält die Sicherung dieses Nodes – ohne ihn sind die Adressen verloren.';
+      } else {
+        h += (n.eingebaut ? 'Hier bleiben die Adressen unlesbar, solange der Herausgeber-Schlüssel nicht eingespielt ist.' : 'Noch kein Herausgeber festgelegt – Zustimmungen warten auf diesem Node.') +
+          ' <button type="button" class="btn-sm" id="nl-herausgeber">Diesen Node zum Herausgeber machen</button>';
+      }
+      el('nl-netz').innerHTML = h;
+      var hb = el('nl-herausgeber');
+      if (hb) hb.onclick = async function(){
+        var k = prompt('Privaten Herausgeber-Schlüssel einfügen (Inhalt von newsletter-herausgeber.key).\nLeer lassen = neuen Schlüssel erzeugen. Nur EIN Node im Netz sollte Herausgeber sein.', '');
+        if (k === null) return;
+        try { await api('POST', '/api/v1/admin/mail/newsletter/herausgeber', {schluessel: k.trim()}); nlLaden(); }
+        catch(e){ el('nl-out').textContent = '✗ ' + e.message; }
+      };
     } catch(e){ el('nl-zahl').textContent = '✗ ' + e.message; }
   }
   function nlDaten(test){ return {betreff: el('nl-betreff').value.trim(), text: el('nl-text').value, test: test, an: test ? (el('ml-from').value || '') : ''}; }

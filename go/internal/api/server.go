@@ -147,6 +147,7 @@ func NewServer(cfg *config.Config, node p2p.P2PNode, store *storage.Store, analy
 	s.registerPushRoutes()                                          // Push-Benachrichtigungen
 	s.registerBackupRoutes()                                        // verschlüsselte automatische Sicherung
 	s.registerMailRoutes()                                          // E-Mail-Benachrichtigungen
+	s.registerNewsletterNetz()                                      // R953: verteiltes Newsletter-Adressbuch
 	s.registerPriceRoute()                                          // Referenzkurs – auch ohne eingerichteten Shop (R617)
 	s.registerDriveRoutes()                                         // Transportdienst Drive (R635)
 	driveCleanupOnce.Do(func() { go s.driveCleanupLoop() })         // erledigte Fahrten aufräumen (R642)
@@ -539,7 +540,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R952"
+const NodeRevision = "R954"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).

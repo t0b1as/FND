@@ -46,6 +46,7 @@ var gateOpenExact = []string{
 	// zurück (Standard-Navigation), Speichern prüft die Sitzung selbst.
 	"/api/v1/konto/navigation",
 	"/api/v1/konto/tos", // R930: ohne Anmeldung nur „nicht angemeldet“
+	"/api/v1/newsletter/status", // R953: ebenso
 }
 
 // R926: Marktplatz, Aeronautik und Feed sind ohne Anmeldung LESBAR. Offen ist
@@ -76,6 +77,7 @@ var gateOffenAlle = []string{
 	"/api/v1/aeronautik/druckdatei",
 	// R952: Newsletter abbestellen per Link aus der Mail (Token statt Anmeldung).
 	"/api/v1/mail/abmelden",
+	"/api/v1/mail/bestaetigen", // R953: Bestätigungslink (Double-Opt-in beim Herausgeber)
 }
 
 func gateIstLesbar(methode, pfad string) bool {

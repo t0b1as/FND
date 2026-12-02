@@ -57,6 +57,7 @@ const (
 	RecordMarktZahlung   RecordType = "markt_zahlung"     // NUR LOKAL: angenommene und bezahlte Zuteilungen (R832)
 	RecordMarktAnnahme   RecordType = "markt_annahme"     // Nachbarschaftshandel: was ein Verbraucher je Viertelstunde angenommen hat (R844)
 	RecordAeroEmpfaenger RecordType = "aero_empfaenger"   // Aeronautik: Node mit ADS-B-Empfänger und Standort (R845)
+	RecordNewsletterAbo  RecordType = "newsletter_abo"    // Newsletter-Adressbuch: Adresse je Konto, nur für den Herausgeber lesbar (R953)
 	RecordHotspotPass    RecordType = "hotspot_pass"      // WLAN-Hotspot: Zugang im Verbund, HMAC-unterschrieben (R866)
 	RecordMarktUeberweisung RecordType = "markt_ueberweisung" // NUR LOKAL: gebündelte Zahlung, fertig unterschrieben gespeichert (R844)
 	RecordZaehlerBeleg   RecordType = "zaehler_beleg"     // ÖFFENTLICH: signierte Ablesungen einer zertifizierten Periode (R827)
@@ -438,7 +439,8 @@ func (s *Store) HandleIncoming(topic string, fromPeerID string, data []byte) err
 	// wurde sonst von jedem anderen Node stillschweigend verworfen und kam
 	// nie auf dem zweiten eigenen Node an.
 	isPersonal := topic == "fundus.mailbox" || topic == "fundus.contacts" ||
-		topic == "fundus.emaildir" || topic == "fundus.keydir" || topic == "fundus.histsync"
+		topic == "fundus.emaildir" || topic == "fundus.keydir" || topic == "fundus.histsync" ||
+		topic == "fundus.newsletter" // R953: versiegelt, Unterschrift prüft der Herausgeber
 	if isPersonal {
 		var r Record
 		if err := json.Unmarshal(data, &r); err != nil {
@@ -602,6 +604,7 @@ var PublicRecordTypes = []RecordType{
 	RecordMarktAnnahme, // R844: für den Abgleich beim Erzeuger
 	RecordAeroEmpfaenger, // R845: Nodes ohne Stick finden den nächsten Empfänger
 	RecordHotspotPass, // R866: Zugänge auf allen Knoten eines Verbunds
+	RecordNewsletterAbo, // R953: versiegelte Newsletter-Adressen, auf allen Nodes
 	RecordJob,
 	// Kaufvermerke (R572): Der Kauf läuft auf dem Node des Käufers. Nur wenn
 	// dieser Vermerk im Netz landet, kennt auch der Verkäufer den Bestand.

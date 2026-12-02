@@ -47,6 +47,7 @@
     }
     window.walletRenderBadge();
     walletPresenceTick(); // angemeldet → im Netz als online melden (alle Seiten)
+    setTimeout(function(){ if (window.nlPruefen) window.nlPruefen(); }, 600); // R953
     // Andere Seiten (z.B. Messenger) über Login/Logout informieren.
     try { window.dispatchEvent(new CustomEvent('wallet-changed', { detail: window.WALLET })); } catch(e){}
   };
@@ -61,6 +62,8 @@
     });
     const d = await r.json();
     if (!r.ok || d.error) throw new Error(d.error || "Login fehlgeschlagen");
+    // R953: nach der Anmeldung einmal nach Adressbuch/Newsletter fragen.
+    try { sessionStorage.setItem("fnd_nl_pruefen", "1"); sessionStorage.setItem("fnd_nl_mail", opts.email || ""); } catch(e){}
     await window.walletRefresh(true);
     if (window.navNeuLaden) window.navNeuLaden(); // R928: Navigation des Kontos
     // R930: Nutzungsbedingungen nach der (ersten) Anmeldung bestätigen lassen.
@@ -534,14 +537,78 @@
     } catch(e){ alert('✗ ' + e.message); }
   };
 
+  // ── Adressbuch & Newsletter (R953) ────────────────────────────────────────
+  // Zustimmung wird nach der Anmeldung einmal erfragt – frei wählbar, die
+  // Anmeldung hängt nicht davon ab. Die Adresse geht versiegelt an alle Nodes
+  // und wird vom Herausgeber per Bestätigungsmail geprüft.
+  window.nlFragen = function(text, mail){
+    if (document.getElementById("nl-frage")) return;
+    const ov = walletCard("Adressbuch & Newsletter",
+      '<div id="nl-frage"><p class="wallet-hint" id="nl-text"></p>'+
+      '<input class="wallet-input" id="nl-mail" type="email" placeholder="deine@mail.de" autocomplete="email">'+
+      '<button class="wallet-submit" id="nl-ja">Zustimmen</button>'+
+      '<button type="button" class="wallet-linkbtn" id="nl-nein" style="margin-top:8px">Nein, danke</button>'+
+      '<p class="wallet-hint" id="nl-out"></p></div>');
+    ov.querySelector("#nl-text").textContent = text || "";
+    ov.querySelector("#nl-mail").value = mail || "";
+    const out = ov.querySelector("#nl-out");
+    ov.querySelector("#nl-ja").onclick = async function(){
+      this.disabled = true;
+      try {
+        await walletPost("/api/v1/newsletter/zustimmen", { email: ov.querySelector("#nl-mail").value.trim() });
+        ov.querySelector("#nl-frage").innerHTML = '<p class="wallet-hint">✓ Danke! Du bekommst eine E-Mail mit einem Bestätigungslink – erst nach dem Klick darauf bist du dabei.</p>';
+        setTimeout(function(){ ov.remove(); }, 6000);
+      } catch(e){ out.textContent = "✗ " + e.message; this.disabled = false; }
+    };
+    ov.querySelector("#nl-nein").onclick = async function(){
+      try { await walletPost("/api/v1/newsletter/ablehnen", {}); } catch(e){}
+      ov.remove();
+    };
+  };
+  window.nlPruefen = async function(){
+    let mail = "";
+    try {
+      if (sessionStorage.getItem("fnd_nl_pruefen") !== "1") return;
+      mail = sessionStorage.getItem("fnd_nl_mail") || "";
+    } catch(e){ return; }
+    if (!window.WALLET || !window.WALLET.fundusID || location.pathname.indexOf("/tos") === 0) return;
+    try {
+      const r = await fetch("/api/v1/newsletter/status", { credentials: "same-origin" });
+      const d = r.ok ? await r.json() : null;
+      if (!d || !d.angemeldet) return;
+      try { sessionStorage.removeItem("fnd_nl_pruefen"); sessionStorage.removeItem("fnd_nl_mail"); } catch(e){}
+      if (!d.entschieden) window.nlFragen(d.text, mail);
+    } catch(e){}
+  };
+
   // ── E-Mail-Benachrichtigungen (R557) ──────────────────────────────────────
   window.walletMail = async function(){
     const m = document.getElementById("wallet-menu"); if (m) m.remove();
     const esc = function(t){ return String(t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
     const ov = walletCard("E-Mail-Benachrichtigungen",
       '<p class="wallet-hint">Zusätzlich zu Push: Hinweise bei neuen Nachrichten und abgeschlossenen Geschäften per E-Mail – auch ohne geöffnete App.</p>'+
-      '<div id="ml-body">Lade …</div>');
+      '<div id="ml-body">Lade …</div><div id="ml-netz" style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(128,128,128,.3)"></div>');
     const body = ov.querySelector('#ml-body');
+    // R953: Fundus-Newsletter (verteiltes Adressbuch) – unabhängig vom Postfach dieses Nodes
+    (async function netz(){
+      const box = ov.querySelector('#ml-netz');
+      try {
+        const r = await fetch('/api/v1/newsletter/status', {credentials:'same-origin'}); const d = await r.json();
+        if (!d.angemeldet) { box.remove(); return; }
+        if (d.aktiv) {
+          box.innerHTML = '<p class="wallet-hint">✓ Fundus-Newsletter bestellt (Adresse im verteilten Adressbuch, versiegelt).</p>'+
+            '<button type="button" class="wallet-linkbtn" id="ml-nl-aus">Widerrufen</button>';
+          box.querySelector('#ml-nl-aus').onclick = async function(){
+            if (!confirm('Newsletter widerrufen und Adresse aus dem Adressbuch nehmen?')) return;
+            try { await walletPost('/api/v1/newsletter/ablehnen', {}); } catch(e){}
+            netz();
+          };
+        } else {
+          box.innerHTML = '<button type="button" class="wallet-linkbtn" id="ml-nl-an">Fundus-Newsletter zu neuen Funktionen bestellen</button>';
+          box.querySelector('#ml-nl-an').onclick = function(){ ov.remove(); window.nlFragen(d.text, ''); };
+        }
+      } catch(e){ box.remove(); }
+    })();
     async function api(method, url, b){
       const r = await fetch(url, {method: method, credentials:'same-origin', headers: b ? {'Content-Type':'application/json'} : {}, body: b ? JSON.stringify(b) : undefined});
       let d = {}; try { d = await r.json(); } catch(e){}

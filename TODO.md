@@ -33,6 +33,18 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R954:** Herausgeber-Schlüssel des Newsletters festgelegt (öffentlicher Teil im Release,
+      newsletter_herausgeber.pub). Privaten Schlüssel auf dem Herausgeber-Pi einspielen:
+      Einstellungen → Newsletter → „Diesen Node zum Herausgeber machen“ → Schlüssel einfügen.
+- [x] **R953:** Verteiltes Newsletter-Adressbuch. Nach der Anmeldung wird einmal gefragt
+      (Zustimmen / Nein, danke – die Anmeldung hängt nicht davon ab): Adresse ins Adressbuch,
+      Newsletter zu neuen Funktionen und Änderungen. Der Eintrag geht an ALLE Nodes
+      (Topic fundus.newsletter, Record newsletter_abo, Abgleich beim Verbinden), aber
+      versiegelt an den Herausgeber (X25519 + XChaCha20-Poly1305) und vom Konto
+      unterschrieben. Herausgeber-Node (Einstellungen → Newsletter → „zum Herausgeber
+      machen“) entsiegelt, schickt Bestätigungsmail mit Link (Double-Opt-in) und versendet
+      an bestätigte Adressen. Widerruf: Menü → E-Mail oder Abmeldelink. Ohne bekannten
+      Herausgeber-Schlüssel wartet die Zustimmung lokal bis zur nächsten Anmeldung.
 - [x] **R952:** Newsletter. Nutzer bestellen ihn mit eigenem, nicht vorausgewähltem Haken im
       E-Mail-Dialog (beim Eintragen der Adresse oder später); gilt erst nach Bestätigung per
       Code (Double-Opt-in), Zeitpunkt und Wortlaut gespeichert. Admin (Einstellungen →

@@ -134,6 +134,9 @@ func (s *Server) newsletterAbmelden(c *gin.Context) {
 		return
 	}
 	ok := ms.abmeldenPerToken(c.Query("t"))
+	if s.nlNetzAbmelden(c.Query("t")) { // R953: verteiltes Adressbuch
+		ok = true
+	}
 	if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") || c.PostForm("List-Unsubscribe") == "One-Click" {
 		c.Status(http.StatusOK) // One-Click: Mailprogramm erwartet nur 200
 		return
@@ -148,6 +151,29 @@ func (s *Server) newsletterAbmelden(c *gin.Context) {
 type newsletterEmpfaenger struct {
 	FID, Adresse, Token string
 	Seit                int64
+	Netz                bool // R953: aus dem verteilten Adressbuch (beim Herausgeber bestätigt)
+}
+
+// newsletterAlle: Abonnenten dieses Nodes und – beim Herausgeber – die
+// bestätigten Adressen aus dem verteilten Adressbuch, jede Adresse einmal.
+func (s *Server) newsletterAlle() []newsletterEmpfaenger {
+	ms := s.mailer()
+	if ms == nil {
+		return nil
+	}
+	l := ms.newsletterListe()
+	gesehen := map[string]bool{}
+	for _, e := range l {
+		gesehen[strings.ToLower(e.Adresse)] = true
+	}
+	for _, e := range s.nlNetzEmpfaenger() {
+		if !gesehen[strings.ToLower(e.Adresse)] {
+			gesehen[strings.ToLower(e.Adresse)] = true
+			l = append(l, e)
+		}
+	}
+	sort.Slice(l, func(i, j int) bool { return l[i].Seit < l[j].Seit })
+	return l
 }
 
 func (ms *mailService) newsletterListe() []newsletterEmpfaenger {
@@ -191,7 +217,7 @@ func (s *Server) newsletterUebersicht(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "nicht verfügbar"})
 		return
 	}
-	l := ms.newsletterListe()
+	l := s.newsletterAlle()
 	ms.mu.Lock()
 	bestaetigt := 0
 	for _, sub := range ms.subs {
@@ -203,10 +229,10 @@ func (s *Server) newsletterUebersicht(c *gin.Context) {
 	ms.mu.Unlock()
 	liste := make([]gin.H, 0, len(l))
 	for _, e := range l {
-		liste = append(liste, gin.H{"adresse": e.Adresse, "seit": e.Seit})
+		liste = append(liste, gin.H{"adresse": e.Adresse, "seit": e.Seit, "netz": e.Netz})
 	}
 	c.JSON(http.StatusOK, gin.H{"abonnenten": len(l), "adressen": bestaetigt, "liste": liste,
-		"stand": newsletterStandLesen(), "base_url": basis, "einwilligung": newsletterEinwilligung})
+		"stand": newsletterStandLesen(), "base_url": basis, "einwilligung": newsletterEinwilligung, "netz": s.nlNetzStand()})
 }
 
 // GET /api/v1/admin/mail/newsletter.csv – Nachweis der Einwilligungen.
@@ -227,8 +253,12 @@ func (s *Server) newsletterCSV(c *gin.Context) {
 		texte[fid] = sub.NewsletterText
 	}
 	ms.mu.Unlock()
-	for _, e := range ms.newsletterListe() {
-		_ = w.Write([]string{e.Adresse, e.FID, time.Unix(e.Seit, 0).UTC().Format(time.RFC3339), "Code an die Adresse (Double-Opt-in)", texte[e.FID]})
+	for _, e := range s.newsletterAlle() {
+		art, text := "Code an die Adresse (Double-Opt-in)", texte[e.FID]
+		if e.Netz {
+			art, text = "Link in der Bestätigungsmail (Double-Opt-in), Zustimmung beim Anmelden vom Konto unterschrieben", nlZustimmung
+		}
+		_ = w.Write([]string{e.Adresse, e.FID, time.Unix(e.Seit, 0).UTC().Format(time.RFC3339), art, text})
 	}
 	w.Flush()
 }
@@ -285,7 +315,7 @@ func (s *Server) newsletterSenden(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "test": ziel})
 		return
 	}
-	liste := ms.newsletterListe()
+	liste := s.newsletterAlle()
 	if len(liste) == 0 {
 		c.JSON(http.StatusConflict, gin.H{"error": "Noch niemand hat den Newsletter bestellt."})
 		return
@@ -301,11 +331,17 @@ func (s *Server) newsletterSenden(c *gin.Context) {
 	go func() {
 		for i, e := range liste {
 			// Wer sich inzwischen abgemeldet hat, bekommt nichts mehr.
-			ms.mu.Lock()
-			sub, ok := ms.subs[e.FID]
-			ms.mu.Unlock()
+			gueltig := false
+			if e.Netz {
+				gueltig = s.nlNetzGueltig(e)
+			} else {
+				ms.mu.Lock()
+				sub, ok := ms.subs[e.FID]
+				ms.mu.Unlock()
+				gueltig = ok && sub.Newsletter && sub.Confirmed && sub.AbmeldeToken == e.Token
+			}
 			var err error
-			if ok && sub.Newsletter && sub.Confirmed && sub.AbmeldeToken == e.Token {
+			if gueltig {
 				err = mail(e)
 			}
 			newsletterMu.Lock()
