@@ -1,8 +1,8 @@
 {
-  "version": "R948",
-  "description": "FUNDUS R948 - Logo",
-  "node_url": "https://github.com/t0b1as/FND/releases/download/R948/FND-R948-update.zip",
-  "node_argon2": "f60ed97226e37f3ac6ab668a5873648ea7800a1ad33d130274f9e9f8a42648b3",
-  "published_at": "2026-11-28T14:56:07.1076079Z",
-  "signature": "0x348012f2d7a244c939ac8347fe6e66fa841f7aff258c9a25453317a3ef9811432b72546dbec6756bfb7e996ecef136ae2eecbec1a05e4626484b22f4a6ee75211b"
+  "version": "R952",
+  "description": "FUNDUS R952 - Newsletter",
+  "node_url": "https://github.com/t0b1as/FND/releases/download/R952/FND-R952-update.zip",
+  "node_argon2": "7f6df3caa77816f49ed05de44ac60d9a5d8b33ef87a104ebfa0c4e8d71323785",
+  "published_at": "2026-12-02T07:59:02.5005093Z",
+  "signature": "0x6bd887672ec55a627cb429d93df74445121bee62b51076a2a71b748f20c637186850b12ad2d8f5ec46f2470bc5e0fbdb772924f2ac8b93ec088d4a2cbdec3ac11b"
 }
