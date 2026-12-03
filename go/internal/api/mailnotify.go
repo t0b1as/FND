@@ -48,6 +48,7 @@ type mailSub struct {
 	Address   string `json:"address"`
 	Confirmed bool   `json:"confirmed"`
 	Code      string `json:"code,omitempty"`
+	Versuche  int    `json:"versuche,omitempty"` // R955: Fehlversuche beim Code (höchstens 5)
 	CodeAt    int64  `json:"code_at,omitempty"`
 	Messages  bool   `json:"messages"`
 	Trades    bool   `json:"trades"`
@@ -343,6 +344,12 @@ func (s *Server) mailSubscribe(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Bitte eine gültige E-Mail-Adresse angeben."})
 		return
 	}
+	// R955: höchstens 5 Bestätigungsmails je Konto und Stunde – sonst ließen
+	// sich über diesen Node beliebige Adressen mit Mails zuschütten.
+	if !extRateAllowFenster("mailsub:"+fid, 5, time.Hour) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Zu viele Bestätigungsmails – bitte später erneut versuchen."})
+		return
+	}
 	ms.mu.Lock()
 	if !ms.cfg.Enabled {
 		ms.mu.Unlock()
@@ -385,6 +392,17 @@ func (s *Server) mailConfirm(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.Code) != sub.Code {
+		// R955: Der Code hat nur 6 Stellen – nach 5 Fehlversuchen verfällt er.
+		sub.Versuche++
+		if sub.Versuche >= 5 {
+			sub.Code = ""
+		}
+		ms.subs[fid] = sub
+		ms.saveSubsLocked()
+		if sub.Code == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Zu viele Fehlversuche – bitte die Adresse erneut eintragen."})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Code stimmt nicht."})
 		return
 	}

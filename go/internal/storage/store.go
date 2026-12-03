@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"strings"
 	"context"
 	"encoding/json"
@@ -137,6 +138,32 @@ type Store struct {
 	// (z.B. in Tests). signierte Records von Peers werden nur akzeptiert
 	// wenn die Signatur gueltig ist.
 	verifySig func(ownerID string, data, signature []byte) bool
+
+	// R955: Prüfer je Record-Typ. Verzeichniseinträge (Schlüssel, E-Mail,
+	// Newsletter) tragen ihre Unterschrift in den Daten – ohne Prüfung konnte
+	// jeder Peer fremde Einträge überschreiben (falscher Schlüssel, falsche
+	// Wallet). Der Prüfer sieht den neuen und den vorhandenen Record und darf
+	// den neuen bereinigen; false = verwerfen. Gilt für JEDEN Schreibweg.
+	validators map[RecordType]func(neu, alt *Record) bool
+}
+
+// ErrAbgelehnt: Der Prüfer des Record-Typs hat den Eintrag verworfen.
+var ErrAbgelehnt = errors.New("store: Eintrag vom Prüfer abgelehnt")
+
+// SetValidator registriert den Prüfer eines Record-Typs (R955).
+func (s *Store) SetValidator(t RecordType, fn func(neu, alt *Record) bool) {
+	s.mu.Lock()
+	if s.validators == nil {
+		s.validators = map[RecordType]func(neu, alt *Record) bool{}
+	}
+	s.validators[t] = fn
+	s.mu.Unlock()
+}
+
+func (s *Store) validator(t RecordType) func(neu, alt *Record) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.validators[t]
 }
 
 // SetSignatureVerifier registriert die Funktion zur Signaturpruefung
@@ -198,15 +225,17 @@ func (s *Store) Put(r *Record) error {
 	if r.ID == "" {
 		return fmt.Errorf("record has no ID")
 	}
+	// Alten Record für Prüfer und Index-Pflege laden.
+	prev, _ := s.Get(r.Type, r.ID)
+	if v := s.validator(r.Type); v != nil && r.DeletedAt == nil && !v(r, prev) {
+		return ErrAbgelehnt
+	}
 	r.UpdatedAt = time.Now()
 
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return fmt.Errorf("marshal record: %w", err)
 	}
-
-	// Alten Record für die Index-Pflege laden (Wert könnte sich geändert haben).
-	prev, _ := s.Get(r.Type, r.ID)
 
 	key := datastoreKey(r.Type, r.ID)
 	if err := s.db.Put(context.Background(), key, raw); err != nil {
@@ -657,13 +686,25 @@ func (s *Store) ListAllPublic() ([]*Record, error) {
 // HandleIncoming ist KEIN Replication-Target noetig - der Sync ist explizit
 // angefragt. Es gilt last-write-wins: ein vorhandener neuerer Record wird
 // nicht ueberschrieben. Tombstones (DeletedAt) werden respektiert.
-func (s *Store) PutSynced(r *Record) error {
+func (s *Store) PutSynced(r *Record) (err error) {
 	if r == nil || r.ID == "" || r.Type == "" {
 		return fmt.Errorf("store: ungueltiger sync-record")
 	}
 	// Signatur pruefen (ungueltig signierte Records verwerfen)
 	if !s.checkSignature(r) {
 		return nil
+	}
+	// R955: Typen mit eigenem Prüfer – Löschmarken aus dem Netz gelten nicht
+	// (sonst könnte jeder Peer fremde Verzeichniseinträge löschen).
+	if s.validator(r.Type) != nil {
+		if r.DeletedAt != nil {
+			return nil
+		}
+		defer func() {
+			if errors.Is(err, ErrAbgelehnt) {
+				err = nil
+			}
+		}()
 	}
 	existing, err := s.Get(r.Type, r.ID)
 	if err == nil && existing != nil {

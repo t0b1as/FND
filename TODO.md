@@ -33,6 +33,25 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R955:** Code-Durchsicht, Sicherheit der verteilten Verzeichnisse:
+      - Schlüsselverzeichnis (keydir) wurde ungeprüft übernommen: Ein Peer konnte zu einer
+        fremden Fundus-ID einen eigenen X25519-Schlüssel (Nachrichten mitlesen) oder eine
+        andere Wallet-Adresse (Zahlung an Fundus-ID umleiten) eintragen. Jetzt: Unterschrift
+        des Kontos Pflicht, Wallet-Adresse nur mit eigener Unterschrift (wsig), Eintrag unter
+        der Wallet-Adresse nur mit Unterschrift des Wallet-Schlüssels (csig). Bestand wird
+        beim Start geprüft; Einträge erneuern sich bei der nächsten Anmeldung.
+      - Antwort auf Schlüsselanfrage/DHT wurde als beliebiger Record gespeichert (fremder Typ,
+        fremde Kennung) → nur noch der angefragte, geprüfte Eintrag.
+      - E-Mail-Verzeichnis: Unterschrift geprüft, belegte Adresse nicht übernehmbar.
+      - Kontakte, Feed-Gruppen, Navigation, Partner-Schlüsselbund: vom Konto unterschrieben,
+        kein Überschreiben mit Datenmüll/alten Fassungen; Löschmarken aus dem Netz ignoriert.
+      - Newsletter-Einträge: Unterschrift schon beim Empfang geprüft; je Adresse höchstens
+        eine Bestätigungsmail in 7 Tagen.
+      - Mail-Code: nach 5 Fehlversuchen ungültig; höchstens 5 Bestätigungsmails je Konto/Stunde.
+- [ ] Offen aus der Durchsicht: Postfach (mailbox) und Verlaufsabgleich (histsync) lassen sich
+      von Peers überschreiben (Nachrichtenverlust, kein Mitlesen); peers/home_peer im keydir
+      sind nicht unterschrieben (Fehlzustellung); E-Mail-Verzeichnis prüft nicht, ob die
+      Adresse dem Konto gehört (wer zuerst kommt); 16 veraltete API-Tests; gofmt-Rückstand.
 - [x] **R954:** Herausgeber-Schlüssel des Newsletters festgelegt (öffentlicher Teil im Release,
       newsletter_herausgeber.pub). Privaten Schlüssel auf dem Herausgeber-Pi einspielen:
       Einstellungen → Newsletter → „Diesen Node zum Herausgeber machen“ → Schlüssel einfügen.

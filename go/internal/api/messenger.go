@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"context"
 	crand "crypto/rand"
 	"encoding/hex"
@@ -645,22 +646,14 @@ func (s *Server) messengerSend(c *gin.Context) {
 		// Nachricht). Peer-Request nur, wenn lokal nichts da ist.
 		rec, _ := s.store.Get(storage.RecordKeyDir, "keydir:"+rid)
 		if rec == nil && s.node != nil {
-			if raw := s.node.RequestKeyDir(c.Request.Context(), rid); len(raw) > 0 {
-				var dr storage.Record
-				if json.Unmarshal(raw, &dr) == nil && dr.ID != "" {
-					_ = s.store.Put(&dr)
-					rec = &dr
-					s.log.Info("Empfänger-PubKey via Peer-Request", zap.String("to", rid[:10]+"…"))
-				}
+			if dr := s.keydirAusNetz(s.node.RequestKeyDir(c.Request.Context(), rid), rid); dr != nil { // R955: geprüft
+				rec = dr
 			}
 		}
 		if rec == nil && s.node != nil {
-			if raw, derr := s.node.DHTget(c.Request.Context(), "/fundus/keydir/"+rid); derr == nil && len(raw) > 0 {
-				var dr storage.Record
-				if json.Unmarshal(raw, &dr) == nil && dr.ID != "" {
-					_ = s.store.Put(&dr) // lokal cachen für nächstes Mal
-					rec = &dr
-					s.log.Info("Empfänger-PubKey via DHT abgerufen", zap.String("to", rid[:10]+"…"))
+			if raw, derr := s.node.DHTget(c.Request.Context(), "/fundus/keydir/"+rid); derr == nil {
+				if dr := s.keydirAusNetz(raw, rid); dr != nil {
+					rec = dr
 				}
 			}
 		}
@@ -1603,6 +1596,7 @@ func (s *Server) contactsSync(c *gin.Context) {
 		Type: storage.RecordContacts,
 		Data: map[string]any{"enc": hex.EncodeToString(enc), "owner": fid},
 	}
+	selbstSignieren(rec, sess.identity) // R955
 	if err := s.store.Put(rec); err != nil {
 		s.internalError(c, err)
 		return
@@ -1682,6 +1676,10 @@ func (s *Server) emailDirPublish(c *gin.Context) {
 		},
 	}
 	if err := s.store.Put(rec); err != nil {
+		if errors.Is(err, storage.ErrAbgelehnt) { // R955
+			c.JSON(http.StatusConflict, gin.H{"error": "Diese E-Mail-Adresse ist im Verzeichnis bereits einem anderen Konto zugeordnet."})
+			return
+		}
 		s.internalError(c, err)
 		return
 	}
@@ -1914,7 +1912,7 @@ func (s *Server) keyDirPublish(c *gin.Context) {
 	}
 	kdata := map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": sess.identity.PublicKeyHex, "sig": sig}
 	if old, e := s.store.Get(storage.RecordKeyDir, "keydir:"+fid); e == nil && old != nil && old.Data != nil {
-		for _, k := range []string{"peers", "peer_id", "home_peer", "wallet_address"} {
+		for _, k := range []string{"peers", "peer_id", "home_peer", "wallet_address", "wsig"} {
 			if v, ok := old.Data[k]; ok {
 				kdata[k] = v
 			}
@@ -1992,7 +1990,8 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 			homePeer = pid // Altbestand: bisheriger Node gilt als Heim
 		}
 		if stored, _ := rec.Data["x25519"].(string); stored == curX && hp != "" && pid == myPeerID {
-			fidOK = true
+			// R955: Wallet-Adresse muss unterschrieben im Eintrag stehen.
+			fidOK = chain == "" || chain == fid || keydirWalletBelegt(rec, fid, chain)
 		}
 	} else if kd, ok := s.node.(interface {
 		RequestKeyDir(ctx context.Context, addr string) []byte
@@ -2018,9 +2017,8 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 	if chain == "" || chain == fid {
 		chainOK = true // keine separate Chain-Adresse nötig
 	} else if rec, e := s.store.Get(storage.RecordKeyDir, "keydir:"+chain); e == nil && rec != nil {
-		if stored, _ := rec.Data["x25519"].(string); stored == curX {
+		if stored, _ := rec.Data["x25519"].(string); stored == curX && recText(rec, "csig") != "" {
 			chainOK = true
-		} else {
 		}
 	}
 	if fidOK && chainOK {
@@ -2035,8 +2033,12 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 	// Bestehende Geräte-Liste übernehmen und den eigenen Node ergänzen (R586):
 	// Früher überschrieb jede Anmeldung den Eintrag – Nachrichten kamen dann
 	// nur noch beim zuletzt benutzten Node an.
+	wsig, csig := keydirUnterschriften(id, fid, chain) // R955
 	kdata := map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": id.PublicKeyHex, "sig": sig,
-		"home_peer": homePeer, "wallet_address": chain}
+		"home_peer": homePeer}
+	if wsig != "" {
+		kdata["wallet_address"], kdata["wsig"] = chain, wsig
+	}
 	if old, e := s.store.Get(storage.RecordKeyDir, "keydir:"+fid); e == nil && old != nil && old.Data != nil {
 		if arr, ok := old.Data["peers"]; ok {
 			kdata["peers"] = arr
@@ -2060,13 +2062,16 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 	// Zusätzlich unter der Chain-/Wallet-Adresse ablegen, damit man den Empfänger
 	// auch über die im Wallet-Badge angezeigte Adresse (wallet_address) findet —
 	// nicht nur über die fundus_id. Beide sind "die Adresse" derselben Person.
-	if chain != "" && chain != fid {
+	var crecRaw []byte
+	if chain != "" && chain != fid && wsig != "" && csig != "" {
 		crec := &storage.Record{
 			ID:   "keydir:" + chain,
 			Type: storage.RecordKeyDir,
-			Data: map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": id.PublicKeyHex, "sig": sig, "peer_id": myPeerID, "home_peer": homePeer},
+			Data: map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": id.PublicKeyHex, "sig": sig, "peer_id": myPeerID, "home_peer": homePeer,
+				"wsig": wsig, "csig": csig},
 		}
 		_ = s.store.Put(crec)
+		crecRaw, _ = json.Marshal(crec)
 		if s.node != nil {
 			node := s.node
 			go func() {
@@ -2086,8 +2091,8 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 		go func() {
 			if raw, e := json.Marshal(krec); e == nil {
 				_ = node.DHTput(context.Background(), "/fundus/keydir/"+fid, raw)
-				if chain != "" && chain != fid {
-					_ = node.DHTput(context.Background(), "/fundus/keydir/"+chain, raw)
+				if len(crecRaw) > 0 { // R955: unter der Wallet-Adresse deren eigener Eintrag
+					_ = node.DHTput(context.Background(), "/fundus/keydir/"+chain, crecRaw)
 				}
 			}
 		}()
@@ -2135,13 +2140,9 @@ func (s *Server) processOutbox() {
 			if len(raw) == 0 {
 				raw, _ = s.node.DHTget(context.Background(), "/fundus/keydir/"+recipient)
 			}
-			if len(raw) > 0 {
-				var dr storage.Record
-				if json.Unmarshal(raw, &dr) == nil {
-					pubX, _ = dr.Data["x25519"].(string)
-					fundusID, _ = dr.Data["fundus_id"].(string)
-					_ = s.store.Put(&dr)
-				}
+			if dr := s.keydirAusNetz(raw, recipient); dr != nil { // R955: geprüft
+				pubX, _ = dr.Data["x25519"].(string)
+				fundusID, _ = dr.Data["fundus_id"].(string)
 			}
 		}
 		if pubX == "" {

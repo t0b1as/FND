@@ -191,6 +191,34 @@ func extRateAllow(key string, limit int) bool {
 	return true
 }
 
+// extRateAllowFenster (R955): wie extRateAllow, mit frei wählbarem Fenster.
+var extFensterHits = map[string][]time.Time{}
+
+func extRateAllowFenster(key string, limit int, fenster time.Duration) bool {
+	now := time.Now()
+	extRateMu.Lock()
+	defer extRateMu.Unlock()
+	kept := extFensterHits[key][:0]
+	for _, t := range extFensterHits[key] {
+		if now.Sub(t) < fenster {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= limit {
+		extFensterHits[key] = kept
+		return false
+	}
+	extFensterHits[key] = append(kept, now)
+	if len(extFensterHits) > 5000 {
+		for k, v := range extFensterHits {
+			if len(v) == 0 || now.Sub(v[len(v)-1]) > 24*time.Hour {
+				delete(extFensterHits, k)
+			}
+		}
+	}
+	return true
+}
+
 func (s *Server) publicHeavyGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		p := c.Request.URL.Path

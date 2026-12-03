@@ -444,8 +444,18 @@ func (s *Server) nlNetzAbgleichen() (offen []string) {
 		}
 		e.Email, e.Zeit, e.Aktiv = neu, in.Zeit, true
 	}
+	// R955: je ADRESSE höchstens eine Bestätigungsmail in 7 Tagen – sonst
+	// könnte jemand mit vielen Konten eine fremde Adresse mit Mails zuschütten.
+	// Ist die Adresse schon über ein anderes Konto bestätigt, braucht es keine.
+	belegt := map[string]bool{}
+	for _, e := range m {
+		if e.Aktiv && !e.Abgemeldet && (e.Bestaetigt || time.Now().Unix()-e.AnfrageAt < 7*86400) {
+			belegt[e.Email] = true
+		}
+	}
 	for fid, e := range m {
-		if e.Aktiv && !e.Bestaetigt && !e.Abgemeldet && e.AnfrageAt == 0 {
+		if e.Aktiv && !e.Bestaetigt && !e.Abgemeldet && e.AnfrageAt == 0 && !belegt[e.Email] {
+			belegt[e.Email] = true
 			offen = append(offen, fid)
 		}
 	}

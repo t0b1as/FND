@@ -978,6 +978,7 @@ func (s *Server) feedGruppenSpeichern(c *gin.Context) {
 	rec := &storage.Record{ID: "feedgroups:" + me, Type: storage.RecordFeedGroups,
 		Data: map[string]any{"enc": hex.EncodeToString(enc), "owner": me}}
 	rec.UpdatedAt = time.Now().UTC()
+	selbstSignieren(rec, sess.identity) // R955
 	if err := s.store.Put(rec); err != nil {
 		s.internalError(c, err)
 		return

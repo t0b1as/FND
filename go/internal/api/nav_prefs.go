@@ -101,6 +101,7 @@ func (s *Server) kontoNavSpeichern(c *gin.Context) {
 	rec := &storage.Record{ID: navRecordID(fid), Type: storage.RecordNavPrefs,
 		Data: map[string]any{"enc": hex.EncodeToString(enc), "owner": fid}}
 	rec.UpdatedAt = time.Now().UTC()
+	selbstSignieren(rec, sess.identity) // R955
 	if err := s.store.Put(rec); err != nil {
 		s.internalError(c, err)
 		return

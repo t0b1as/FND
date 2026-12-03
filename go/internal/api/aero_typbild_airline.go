@@ -25,7 +25,7 @@ var (
 // quartettAirline: bereinigter Name der Airline – leer bei Privat-, Militär-
 // oder sonstigen Flugzeugen ohne bekannte Airline (dort zählt nur der Typ).
 func quartettAirline(su *flugSumme) string {
-	a := strings.TrimSpace(su.Airline)
+	a := strings.TrimSpace(strings.NewReplacer(`"`, "", "|", " ").Replace(su.Airline)) // R955: nichts, was Suche oder Schlüssel stört
 	for i := 0; i < 3; i++ {
 		b := strings.TrimSpace(reAirlineRechtsform.ReplaceAllString(a, ""))
 		if b == a {

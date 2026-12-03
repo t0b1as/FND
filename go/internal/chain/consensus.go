@@ -256,3 +256,26 @@ func verifyConsensus(blk *Block, vs *ValidatorSet, prevTimestamp uint64, checkTi
 	}
 	return nil
 }
+
+// ─── Nachrichten-Signatur mit dem Wallet-Schlüssel (R955) ────────────────────
+
+func messageDigest(zweck string, msg []byte) [32]byte {
+	return chainHash(append([]byte("fundus-msg/"+zweck+"\x00"), msg...))
+}
+
+// SignMessage unterschreibt eine Nachricht mit dem Wallet-Schlüssel. zweck
+// trennt die Verwendungen – eine solche Unterschrift ist nie eine Transaktion.
+func SignMessage(zweck string, msg []byte, priv *ecdsa.PrivateKey) ([]byte, error) {
+	d := messageDigest(zweck, msg)
+	return crypto.Sign(d[:], priv)
+}
+
+// RecoverMessageSigner liefert die Adresse, die die Nachricht unterschrieben hat.
+func RecoverMessageSigner(zweck string, msg, sig []byte) (Address, error) {
+	d := messageDigest(zweck, msg)
+	pub, err := crypto.SigToPub(d[:], sig)
+	if err != nil {
+		return Address{}, err
+	}
+	return PubkeyToAddress(pub), nil
+}

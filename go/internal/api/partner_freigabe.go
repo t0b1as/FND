@@ -182,6 +182,7 @@ func (s *Server) partnerBundSpeichern(sess *Session, b *partnerBund) error {
 	rec := &storage.Record{ID: partnerBundID(fid), Type: storage.RecordPartnerKeys,
 		Data: map[string]any{"enc": hex.EncodeToString(enc), "owner": fid}}
 	rec.UpdatedAt = time.Now().UTC()
+	selbstSignieren(rec, sess.identity) // R955
 	if err := s.store.Put(rec); err != nil {
 		return err
 	}
@@ -244,21 +245,11 @@ func (b *partnerBund) status(fid string, entsiegelt, schluesselAlt bool) string 
 func (s *Server) partnerEmpfaengerSchluessel(ctx context.Context, fid string) string {
 	rec, _ := s.store.Get(storage.RecordKeyDir, "keydir:"+fid)
 	if rec == nil && s.node != nil {
-		if raw := s.node.RequestKeyDir(ctx, fid); len(raw) > 0 {
-			var dr storage.Record
-			if json.Unmarshal(raw, &dr) == nil && dr.ID != "" {
-				_ = s.store.Put(&dr)
-				rec = &dr
-			}
-		}
+		rec = s.keydirAusNetz(s.node.RequestKeyDir(ctx, fid), fid) // R955: geprüft
 	}
 	if rec == nil && s.node != nil {
-		if raw, err := s.node.DHTget(ctx, "/fundus/keydir/"+fid); err == nil && len(raw) > 0 {
-			var dr storage.Record
-			if json.Unmarshal(raw, &dr) == nil && dr.ID != "" {
-				_ = s.store.Put(&dr)
-				rec = &dr
-			}
+		if raw, err := s.node.DHTget(ctx, "/fundus/keydir/"+fid); err == nil {
+			rec = s.keydirAusNetz(raw, fid)
 		}
 	}
 	if rec != nil {
