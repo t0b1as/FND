@@ -1,8 +1,8 @@
 {
-  "version": "R954",
-  "description": "FUNDUS R954 - Newsletter",
-  "node_url": "https://github.com/t0b1as/FND/releases/download/R954/FND-R954-update.zip",
-  "node_argon2": "16392e05d71997b7a34ba098c1039ab8b7672b293142c48fd22caf0194918928",
-  "published_at": "2026-12-02T08:52:15.3599926Z",
-  "signature": "0xfab6c9a0af56a016c7644a132a0472f7466a24647bfcf2596b7f042f0ad94d3d412e0e1f566aaa0533ce5b9a0ea2f51d356a93bc7f359a15ed0b1e2807cb75341b"
+  "version": "R955",
+  "description": "FUNDUS R955 - Bugfix",
+  "node_url": "https://github.com/t0b1as/FND/releases/download/R955/FND-R955-update.zip",
+  "node_argon2": "a56568da8cf9a1078a2ff24895ce34d6a50cd4ed9b310e2cf184fb8147650260",
+  "published_at": "2026-12-03T05:15:12.3639461Z",
+  "signature": "0x54c1962a793b426535c77ba86c330f4b9676654388ce241005db7724ee12b0317a69d3bdd67dc6ff0dc70fc94a9c4dda7d28acb6d3240d1f9dcbc2af170aac6a1c"
 }
