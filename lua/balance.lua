@@ -156,7 +156,8 @@ function M.route(uri)
     -- Verwaltung und Fernsteuerung bleiben auf diesem Pi.
     if uri:find("/api/v1/admin/", 1, true)
         or uri:find("/api/v1/proxy/", 1, true)
-        or uri:find("/api/v1/remote/", 1, true) then
+        or uri:find("/api/v1/remote/", 1, true)
+        or uri:find("/api/v1/spiele", 1, true) then  -- R956: Spiele liegen je Pi
         return nil
     end
 

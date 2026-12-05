@@ -33,6 +33,20 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R956:** Spiele. Betreiber lädt ein Spiel als ZIP hoch (Einstellungen → Spiele, max. 300 MB):
+      index.html (auch im Unterordner) oder spiel.json bestimmt die Wurzel, übernommen werden nur
+      Web-Dateien, gzip-Fassungen werden vorab erzeugt. Öffentlich unter /spiele und
+      /spiele/<id> (auch ohne Anmeldung), Auslieferung über /api/v1/spiele/d/<id>/.
+      Spiele laufen abgeschottet (CSP sandbox + iframe-sandbox): kein Zugriff auf Sitzung,
+      Wallet oder Fundus-API, keine fremden Server.
+      Bestenliste für GRAVIS: Zeit zählt nur mit Replay, das der Node nachfährt; Bestzeiten
+      netzweit (Record spiel_rekord, Topic fundus.spiele, Abgleich beim Verbinden), jeder Node
+      prüft selbst; je Klasse 100 Einträge, je Name die beste Zeit.
+      Simulation als internal/spiele/gravis/sim eingebaut und bitgleich zum Browser gemacht
+      (alle Produkte ausdrücklich gerundet, eigene Sin/Cos/Tan/Exp/Hypot/Mod) – geprüft auf
+      amd64, arm64 und arm gegen wasm (TestBitgleich). Die Toleranz von 1 s entfällt.
+- [ ] Spiele: nur je Pi eingespielt (kein Verteilen des ZIPs im Netz); ändert GRAVIS die Physik,
+      muss internal/spiele/gravis/sim mitziehen und spielPruefer.Physik hochgezählt werden.
 - [x] **R955:** Code-Durchsicht, Sicherheit der verteilten Verzeichnisse:
       - Schlüsselverzeichnis (keydir) wurde ungeprüft übernommen: Ein Peer konnte zu einer
         fremden Fundus-ID einen eigenen X25519-Schlüssel (Nachrichten mitlesen) oder eine

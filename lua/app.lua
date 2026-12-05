@@ -69,6 +69,11 @@ local routes = {
     -- Funkchat (R945): Nachrichten über LoRa/Reticulum
     { method = "GET",  pattern = "^/funkchat$",
       handler = require "pages.funkchat" },
+    -- Spiele (R956): vom Betreiber eingespielt, öffentlich
+    { method = "GET",  pattern = "^/spiele$",
+      handler = require "pages.spiele" },
+    { method = "GET",  pattern = "^/spiele/([a-z0-9][a-z0-9%-]+)$",
+      handler = require "pages.spiele" },
     -- Websuche (R895): eigene Metasuche des Nodes
     { method = "GET",  pattern = "^/suche$",
       handler = require "pages.suche" },

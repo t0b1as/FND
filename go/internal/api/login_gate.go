@@ -78,6 +78,8 @@ var gateOffenAlle = []string{
 	// R952: Newsletter abbestellen per Link aus der Mail (Token statt Anmeldung).
 	"/api/v1/mail/abmelden",
 	"/api/v1/mail/bestaetigen", // R953: Bestätigungslink (Double-Opt-in beim Herausgeber)
+	// R956: Spiele sind öffentlich – Liste, Dateien und Bestenliste (Zeiten nur mit Replay).
+	"/api/v1/spiele",
 }
 
 func gateIstLesbar(methode, pfad string) bool {

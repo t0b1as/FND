@@ -344,6 +344,72 @@ ngx.print([[
   </div>
 </div>
 
+<div class="set-card" id="spiele-card">
+  <div class="set-head"><h3>Spiele</h3></div>
+  <div class="set-body">
+    <p class="meta">Ein Spiel als ZIP hochladen – es erscheint für alle Besucher unter <a href="/spiele">Spiele</a>, auch ohne Anmeldung.
+    Im ZIP muss eine <code>index.html</code> liegen (auch in einem Unterordner; der Rest des ZIPs wird ignoriert). Übernommen werden nur Web-Dateien
+    (HTML, CSS, JS, WASM, Bilder, Töne, Schriften), nichts Ausführbares. Optional beschreibt eine <code>spiel.json</code> neben der index.html das Spiel:
+    <code>{"id":"gravis","name":"GRAVIS","version":"0.3.0","beschreibung":"…"}</code>. Ohne sie kommen Kennung und Version aus dem Dateinamen.</p>
+    <p class="meta">Spiele laufen abgeschottet: kein Zugriff auf Sitzung, Wallet oder Fundus-Daten der Besucher, keine Verbindungen zu fremden Servern.
+    Eine Bestenliste im Netz gibt es für Spiele, deren Prüfung im Node eingebaut ist (bisher GRAVIS). Erneutes Hochladen ersetzt die Fassung. Höchstens 300 MB.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input type="file" id="sp-datei" accept=".zip,application/zip">
+      <button class="btn" id="sp-hoch" style="width:auto">Hochladen</button>
+    </div>
+    <p class="meta" id="sp-out"></p>
+    <div id="sp-liste" class="meta">Lade …</div>
+  </div>
+</div>
+<script>
+(function(){
+  var el = function(i){ return document.getElementById(i); };
+  function esc(t){ return String(t == null ? '' : t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function mb(n){ return (n / 1048576).toFixed(1).replace('.', ',') + ' MB'; }
+  async function laden(){
+    try {
+      var d = await (await fetch('/api/v1/spiele', {credentials:'same-origin'})).json(), l = d.spiele || [];
+      el('sp-liste').innerHTML = l.length ? l.map(function(s){
+        return '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--border,#ddd)">' +
+          '<div style="flex:1;min-width:0"><a href="/spiele/' + encodeURIComponent(s.id) + '"><b>' + esc(s.name) + '</b></a> ' + esc(s.version || '') +
+          '<br>Kennung ' + esc(s.id) + ' · ' + s.dateien + ' Dateien · ' + mb(s.groesse) + (s.uebersprungen ? ' · ' + s.uebersprungen + ' Dateien nicht übernommen' : '') +
+          (s.bestenliste ? ' · Bestenliste im Netz' : '') + '</div>' +
+          '<button type="button" class="btn-sm" data-weg="' + esc(s.id) + '">Entfernen</button></div>';
+      }).join('') : 'Noch kein Spiel eingespielt.';
+    } catch(e){ el('sp-liste').textContent = 'Liste nicht ladbar.'; }
+  }
+  el('sp-liste').addEventListener('click', async function(ev){
+    var b = ev.target.closest('[data-weg]'); if (!b) return;
+    if (!confirm('Spiel „' + b.getAttribute('data-weg') + '“ von diesem Node entfernen?')) return;
+    try {
+      var r = await fetch('/api/v1/admin/spiele/' + encodeURIComponent(b.getAttribute('data-weg')), {method:'DELETE', credentials:'same-origin'});
+      if (!r.ok) throw new Error(((await r.json().catch(function(){ return {}; })).error) || ('Fehler ' + r.status));
+      laden();
+    } catch(e){ el('sp-out').textContent = '✗ ' + e.message; }
+  });
+  el('sp-hoch').onclick = function(){
+    var f = el('sp-datei').files[0], out = el('sp-out'), knopf = this;
+    if (!f) { out.textContent = 'Bitte zuerst eine ZIP-Datei wählen.'; return; }
+    var fd = new FormData(); fd.append('datei', f, f.name);
+    var x = new XMLHttpRequest();
+    x.open('POST', '/api/v1/admin/spiele');
+    x.upload.onprogress = function(e){ if (e.lengthComputable) out.textContent = '⏳ Lade hoch … ' + Math.round(e.loaded / e.total * 100) + ' %'; };
+    x.onload = function(){
+      knopf.disabled = false;
+      var d = {}; try { d = JSON.parse(x.responseText); } catch(e){}
+      if (x.status === 200 && d.spiel) {
+        out.textContent = '✓ ' + d.spiel.name + (d.spiel.version ? ' ' + d.spiel.version : '') + ' eingespielt (' + d.spiel.dateien + ' Dateien).';
+        el('sp-datei').value = ''; laden();
+      } else out.textContent = '✗ ' + (d.error || ('Fehler ' + x.status));
+    };
+    x.onerror = function(){ knopf.disabled = false; out.textContent = '✗ Verbindung abgebrochen.'; };
+    knopf.disabled = true; out.textContent = '⏳ Lade hoch …';
+    x.send(fd);
+  };
+  laden();
+})();
+</script>
+
 <div class="set-card" id="mail-card">
   <div class="set-head"><h3>E-Mail-Versand (SMTP)</h3></div>
   <div class="set-body">
@@ -2239,6 +2305,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     ['konten',   'Konten',      /^\s*konten/i],
     ['ki',       'KI',          /^\s*ki\b/i],
     ['funk',     'Funk',        /^\s*funk\b/i],
+    ['spiele',   'Spiele',      /^\s*spiele/i],
     ['suche',    'Websuche',    /^\s*websuche/i],
     ['security', 'Sicherheit',  /sicherung|backup|admin|passwort|password/i],
     ['network',  'Netzwerk',    /solana|rpc|nat|port|wlan|wi-?fi|netz|network/i],

@@ -60,6 +60,7 @@ const (
 	TopicHistSync     = "fundus.histsync" // Verlaufsabgleich der eigenen Nodes (verschlüsselt)
 	TopicDrive        = "fundus.drive"    // Transportdienst: Fahrerprofile und Fahrtgesuche
 	TopicNewsletter   = "fundus.newsletter" // R953: Newsletter-Adressbuch (versiegelt)
+	TopicSpiele       = "fundus.spiele"     // R956: Bestzeiten der Spiele
 	TopicFeed         = "fundus.feed"     // Feed: Beiträge, Likes, Kommentare (R812)
 	TopicUpdate       = "fundus.update"  // Signierte Update-Manifeste
 	TopicSearch       = "fundus.search"  // Netzwerkweite Such-Pings
@@ -323,7 +324,7 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 		TopicPartner, TopicPartnerSearch, TopicUpdate, TopicSearch,
 		TopicFileSearch, TopicJobSearch,
 		TopicMailbox, TopicContacts, TopicEmailDir, TopicKeyDir,
-		TopicRatings, TopicBackup, TopicHistSync, TopicDrive, TopicFeed, TopicNewsletter,
+		TopicRatings, TopicBackup, TopicHistSync, TopicDrive, TopicFeed, TopicNewsletter, TopicSpiele,
 	} {
 		if err := node.joinTopic(ctx, topicName); err != nil {
 			log.Warn("Could not join topic", zap.String("topic", topicName), zap.Error(err))

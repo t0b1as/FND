@@ -21,7 +21,8 @@
   // und das Fenster lässt sich schließen.
   const pfadJetzt = location.pathname;
   const lesbar = pfadJetzt === '/listings' || (/^\/listings\/[^/]+$/.test(pfadJetzt) && pfadJetzt !== '/listings/new') ||
-    pfadJetzt === '/warenkorb' || pfadJetzt === '/aeronautik' || pfadJetzt === '/feed';
+    pfadJetzt === '/warenkorb' || pfadJetzt === '/aeronautik' || pfadJetzt === '/feed' ||
+    pfadJetzt === '/spiele' || pfadJetzt.indexOf('/spiele/') === 0; // R956
 
   function overlayZeigen() {
     if (document.getElementById('auth-gate')) return;
@@ -34,7 +35,7 @@
         'Aeronautik und Feed sind für alle offen.</p>' :
       '<p>Fundus ist dein eigener Knoten im Netz. Ohne Konto lässt sich hier nichts ' +
       'ansehen oder tun. Offen für alle: <a href="/listings">Marktplatz</a>, ' +
-      '<a href="/aeronautik">Aeronautik</a> und <a href="/feed">Feed</a>.</p>') +
+      '<a href="/aeronautik">Aeronautik</a>, <a href="/feed">Feed</a> und <a href="/spiele">Spiele</a>.</p>') +
       '<div class="ag-weg"><b>Mit E-Mail und Passwort</b><br>' +
       'Du wählst beides selbst. Daraus entsteht dein Konto – es wird nirgends ' +
       'hinterlegt und nicht geprüft. Dieselbe Eingabe führt immer zum selben Konto, ' +
