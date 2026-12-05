@@ -1,8 +1,8 @@
 {
-  "version": "R955",
-  "description": "FUNDUS R955 - Bugfix",
-  "node_url": "https://github.com/t0b1as/FND/releases/download/R955/FND-R955-update.zip",
-  "node_argon2": "a56568da8cf9a1078a2ff24895ce34d6a50cd4ed9b310e2cf184fb8147650260",
-  "published_at": "2026-12-03T05:15:12.3639461Z",
-  "signature": "0x54c1962a793b426535c77ba86c330f4b9676654388ce241005db7724ee12b0317a69d3bdd67dc6ff0dc70fc94a9c4dda7d28acb6d3240d1f9dcbc2af170aac6a1c"
+  "version": "R956",
+  "description": "FUNDUS R956 - Gameupload",
+  "node_url": "https://github.com/t0b1as/FND/releases/download/R956/FND-R956-update.zip",
+  "node_argon2": "63b9ea0615c066b8933a0391c1c8c9407bfbe4169f3873031894e8d0ba21ee1e",
+  "published_at": "2026-12-05T07:57:56.8229713Z",
+  "signature": "0x5030b87caf988a7dc8576bc47c2e1898a115569b397d4a9a07fbcd26cc4336ca33921a3e79979d1248df4d83b6bb66f8c39336bdc2d8419e57f172e0b53b33561b"
 }
