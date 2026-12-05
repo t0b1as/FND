@@ -47,6 +47,10 @@ type SlashEvidence struct {
 	SigA    []byte
 	HeaderB []byte
 	SigB    []byte
+	// R957: ML-DSA-65-Unterschriften beider Header (Commit[1]) – Pflicht, wenn
+	// der Validator einen ML-DSA-Schlüssel hinterlegt hat.
+	PQSigA []byte
+	PQSigB []byte
 }
 
 // SlashPayload — Payload für TxSlash: der Double-Sign-Beweis.
@@ -136,6 +140,12 @@ func (s *State) applySlash(tx *Transaction, feeCollector, producer Address, heig
 	offender, err := VerifySlashEvidence(ev)
 	if err != nil {
 		return err
+	}
+	// R957: Bei einem Validator mit ML-DSA-Schlüssel reicht secp256k1 nicht.
+	if pq := s.pqKeys[offender]; pq != nil {
+		if err := verifySlashPQ(ev, pq); err != nil {
+			return err
+		}
 	}
 
 	acc := s.getOrCreate(from)
@@ -242,6 +252,10 @@ func encodeSlashPayload(p *SlashPayload) []byte {
 	putBytes(&buf, ev.SigA)
 	putBytes(&buf, ev.HeaderB)
 	putBytes(&buf, ev.SigB)
+	if len(ev.PQSigA) > 0 || len(ev.PQSigB) > 0 { // R957: nur wenn vorhanden – altes Format bleibt bytegleich
+		putBytes(&buf, ev.PQSigA)
+		putBytes(&buf, ev.PQSigB)
+	}
 	return buf
 }
 
@@ -253,6 +267,10 @@ func decodeSlashPayload(b []byte) (*SlashPayload, error) {
 	ev.SigA = r.readBytes()
 	ev.HeaderB = r.readBytes()
 	ev.SigB = r.readBytes()
+	if r.err == nil && r.pos < len(r.b) { // R957: angehängte ML-DSA-Unterschriften
+		ev.PQSigA = r.readBytes()
+		ev.PQSigB = r.readBytes()
+	}
 	if r.err != nil {
 		return nil, fmt.Errorf("slash: Payload-Dekodierung fehlgeschlagen: %w", r.err)
 	}

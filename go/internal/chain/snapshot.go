@@ -129,6 +129,7 @@ type stateSnapshot struct {
 	Tokens   map[string]snapToken         `json:"tokens,omitempty"`
 	Receipts []string                     `json:"receipts,omitempty"`
 	SolTxs   []string                     `json:"sol_txs,omitempty"`
+	PQKeys   map[string]string            `json:"pq_keys,omitempty"` // R957: Adresse → ML-DSA-65-Schlüssel
 }
 
 // ── Hex-Hilfen ────────────────────────────────────────────────────────────
@@ -326,6 +327,12 @@ func (bc *Blockchain) schreibeAbbild(st *State, head *BlockHeader, height uint64
 		snap.SolTxs = append(snap.SolTxs, hex32(id))
 	}
 	sort.Strings(snap.SolTxs)
+	if len(st.pqKeys) > 0 {
+		snap.PQKeys = make(map[string]string, len(st.pqKeys))
+		for a, k := range st.pqKeys {
+			snap.PQKeys[haddr(a)] = hexBytes(k)
+		}
+	}
 
 	if err := os.MkdirAll(snapDir(bc.dir), 0o750); err != nil {
 		return err
@@ -547,6 +554,16 @@ func (bc *Blockchain) leseAbbild(height uint64) (*State, error) {
 		if id, ok := hash32FromHex(idHex); ok {
 			st.redeemedSolTxs[id] = true
 		}
+	}
+	for aHex, kHex := range snap.PQKeys {
+		a, ok1 := bytesFromHex(aHex, AddressLen)
+		k, ok2 := bytesFromHex(kHex, PQPubKeyLen)
+		if !ok1 || !ok2 {
+			return nil, fmt.Errorf("Abbild: ML-DSA-Schlüssel unlesbar")
+		}
+		var addr Address
+		copy(addr[:], a)
+		st.pqKeys[addr] = k
 	}
 
 	// DIE entscheidende Prüfung: Stimmt die Wurzel des geladenen Zustands mit

@@ -47,7 +47,7 @@ import (
 // vom selben Schlüssel signiert sein wie der Fee-Collector (bewusste Kopplung,
 // gleicher Key). Kein Duplikat hier — Adresswechsel nur an EINER Stelle.
 
-const signatureAuthority = config.KanonischeFeeCollector
+var signatureAuthority = config.KanonischeFeeCollector // var nur für Tests
 
 // TopicUpdate ist der GossipSub-Topic für Update-Ankündigungen.
 const TopicUpdate = "fundus.update"
@@ -78,6 +78,9 @@ type Manifest struct {
 	NodeArgon2  string    `json:"node_argon2"`  // Argon2id-Hash des ZIPs (hex, 64 Zeichen)
 	PublishedAt time.Time `json:"published_at"`
 	Signature   string    `json:"signature"`    // Ethereum-Signatur des Manifest-Hash
+	// R958: ML-DSA-65-Unterschrift über denselben Text (hex). Pflicht, sobald
+	// im Programm ein öffentlicher Schlüssel verankert ist (pq.go).
+	PQSignature string `json:"pq_signature,omitempty"`
 }
 
 // hashZIP berechnet Argon2id(zip_bytes, salt, m=64MiB, t=4, p=4) → hex.
@@ -126,6 +129,10 @@ func (m *Manifest) Verify() error {
 	canonical := strings.ToLower(signatureAuthority)
 	if recovered != canonical {
 		return fmt.Errorf("update: Signatur ungültig. Erwartet: %s, Erhalten: %s", canonical, recovered)
+	}
+	// R958: zweite Unterschrift (ML-DSA-65), wenn ein Schlüssel verankert ist.
+	if pin := PinnedPQPublic(); pin != "" {
+		return m.VerifyPQ(pin)
 	}
 	return nil
 }

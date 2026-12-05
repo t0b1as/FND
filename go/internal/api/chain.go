@@ -23,6 +23,7 @@ import (
 
 func (s *Server) registerChainRoutes() {
 	g := s.router.Group("/api/v1/chain")
+	g.GET("/pq", s.chainPQStatus) // R957: Stand der ML-DSA-Umstellung
 	g.GET("/status", s.chainStatus)               // Höhe, Head-Hash, Mempool-Größe
 	g.GET("/peers", s.chainPeers)                 // Sync-Übersicht: liegen alle Peers auf demselben Ast?
 	g.GET("/account", s.chainAccount)             // Saldo + Nonce einer Adresse
@@ -331,7 +332,19 @@ func (s *Server) produceBlockNow(ctx context.Context) (height uint64, hashHex st
 	// die Provider (1 FND/TB). Quittungen werden erst nach erfolgreichem Block
 	// aus dem Pending-Store entfernt.
 	var rewardedIDs [][32]byte
-	if s.fileStore != nil && s.nodeWalletAddr != nil {
+	// R957: Wartet eine eigene Transaktion der Node-Wallet (etwa die Hinterlegung
+	// des ML-DSA-Schlüssels), bekäme der Reward dieselbe Nonce und verdrängte
+	// sie. Dann den Reward einen Block später.
+	eigeneWartet := false
+	if s.nodeWalletAddr != nil {
+		for _, tx := range txs {
+			if tx.From == *s.nodeWalletAddr {
+				eigeneWartet = true
+				break
+			}
+		}
+	}
+	if s.fileStore != nil && s.nodeWalletAddr != nil && !eigeneWartet {
 		_, nonce := s.chain.AccountInfo(*s.nodeWalletAddr)
 		if rtx, ids, rerr := s.fileStore.BuildStorageRewardTx(nonce); rerr == nil && rtx != nil {
 			txs = append([]*chain.Transaction{rtx}, txs...) // Reward zuerst

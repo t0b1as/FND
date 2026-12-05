@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"bytes"
 	"sort"
 	"math/big"
 	"crypto/ecdsa"
@@ -38,6 +39,7 @@ type Blockchain struct {
 	// lokale Config. Fließen als zusätzliche Quelle in die Set-Ableitung ein.
 	learnedValidators map[Address]bool
 	signKey      *ecdsa.PrivateKey // Schlüssel dieses Nodes zum Signieren eigener Blöcke
+	pqSignKey    *PQPrivateKey     // R957: ML-DSA-Schlüssel dieses Nodes (zweite Block-Unterschrift)
 	forkCollisions uint64       // Zähler: erkannte konkurrierende Blöcke gleicher Höhe (Fork-Indikator)
 	// onDoubleSign wird aufgerufen, wenn ein konkurrierender Block auf gleicher
 	// Höhe VOM SELBEN Signierer wie der akzeptierte Block stammt — das ist
@@ -410,6 +412,9 @@ func (bc *Blockchain) maybeReportDoubleSign(competing *Block) {
 		HeaderB: competing.Header.bytes(),
 		SigB:    competing.Commit[0],
 	}
+	if len(accepted.Commit) > 1 && len(competing.Commit) > 1 { // R957
+		ev.PQSigA, ev.PQSigB = accepted.Commit[1], competing.Commit[1]
+	}
 	// Gegenprobe mit derselben Logik, die auch die Chain nutzt — nur einreichen,
 	// wenn der Beweis wirklich trägt.
 	if _, err := VerifySlashEvidence(ev); err != nil {
@@ -664,6 +669,16 @@ func (bc *Blockchain) ProduceBlockRound(txs []*Transaction, timestamp, round uin
 		}
 	}
 
+	// R957: Hat dieser Proposer einen ML-DSA-Schlüssel hinterlegt (Stand VOR
+	// dem Block – so prüft es auch ImportBlock), muss er doppelt unterschreiben.
+	var pqPflicht []byte
+	if bc.valSet != nil {
+		pqPflicht = bc.state.pqKeys[bc.proposer]
+		if pqPflicht != nil && (bc.pqSignKey == nil || !bytes.Equal(bc.pqSignKey.PublicKey().Bytes(), pqPflicht)) {
+			return nil, errors.New("chain: für diesen Validator ist ein ML-DSA-Schlüssel hinterlegt, der diesem Node fehlt")
+		}
+	}
+
 	blk, err := BuildBlock(bc.head, bc.proposer, timestamp, txs, bc.state, bc.feeCollector)
 	if err != nil {
 		return nil, err
@@ -678,6 +693,11 @@ func (bc *Blockchain) ProduceBlockRound(txs []*Transaction, timestamp, round uin
 		blk.Header.ValSetHash = bc.valSet.Hash()
 		if err := SignBlock(blk, bc.signKey); err != nil {
 			return nil, fmt.Errorf("chain: Block signieren: %w", err)
+		}
+		if pqPflicht != nil {
+			if err := pqSignBlock(blk, bc.pqSignKey); err != nil {
+				return nil, fmt.Errorf("chain: Block signieren (ML-DSA): %w", err)
+			}
 		}
 	}
 

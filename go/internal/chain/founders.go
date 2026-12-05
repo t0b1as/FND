@@ -33,3 +33,15 @@ func foundingAddrs() []Address {
 func FoundingValidatorSet() (*ValidatorSet, error) {
 	return NewValidatorSet(foundingAddrs())
 }
+
+// IsFoundingValidator meldet, ob a ein Gründungs-Validator ist.
+func IsFoundingValidator(a Address) bool { return isFoundingValidator(a) }
+
+func isFoundingValidator(a Address) bool {
+	for _, f := range foundingAddrs() {
+		if f == a {
+			return true
+		}
+	}
+	return false
+}

@@ -59,7 +59,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # Logik-Version DIESES Skripts. Wird nur erhoeht, wenn sich am Ablauf etwas
 # aendert, das fuer ein Release noetig ist. Neuere Skripte im ZIP ersetzen
 # dieses automatisch (siehe "Skripte aktualisieren").
-$ScriptVersion = 3
+$ScriptVersion = 4
 Write-Host "push-release.ps1 - Skript-Version $ScriptVersion" -ForegroundColor Cyan
 
 # -- 1. Voraussetzungen -------------------------------------------------------
@@ -243,6 +243,18 @@ if (-not $DryRun) {
     if ($LASTEXITCODE -eq 0) { Fail "Release $VER existiert auf GitHub bereits - Revision erhoehen" }
 }
 
+# R958: Oeffentlicher ML-DSA-65-Schluessel der Releases. Er wird beim Bauen im
+# Programm verankert - Nodes mit diesem Stand nehmen danach nur noch Updates an,
+# die zusaetzlich zu secp256k1 auch mit ML-DSA unterschrieben sind. Der geheime
+# Seed liegt in der Schluesseldatei (beim ersten Mal erzeugt fundus-admin ihn
+# und haengt ihn dort an - die Datei danach neu sichern).
+$pqPub = ((& $FA pq-pub --key-file $keyFull) -join "").Trim()
+if ($LASTEXITCODE -ne 0 -or $pqPub -notmatch '^[0-9a-f]{3904}$') {
+    Fail "fundus-admin pq-pub lieferte keinen ML-DSA-Schluessel (Schluesseldatei beschreibbar? fundus-admin A2 oder neuer?)"
+}
+$pqFlag = "-X github.com/fundus/node/internal/update.ReleasePQPublic=$pqPub"
+Ok ("ML-DSA-Schluessel der Releases: " + $pqPub.Substring(0, 16) + "... (wird im Programm verankert)")
+
 # -- 3. Binaries bauen --------------------------------------------------------
 Step "Binaries bauen (linux/arm64 + linux/arm)"
 # Go-Toolchain wie deploy-fundus.ps1 (R938): mind. 1.26.11 bzw. 1.27.4
@@ -267,10 +279,10 @@ try {
         $env:GOOS = "linux"; $env:GOARCH = $arch; $env:CGO_ENABLED = "0"
         if ($arch -eq "arm") { $env:GOARM = "7" } else { Remove-Item Env:GOARM -ErrorAction SilentlyContinue }
         Run "Build fundus-node ($arch)" {
-            & $GO build -trimpath -ldflags "-s -w -X main.Version=$VER -X github.com/fundus/node/internal/api.SourceFingerprint=$fp" -o (Join-Path $bund "bin\fundus-node-linux-$arch") ./cmd/fundus-node
+            & $GO build -trimpath -ldflags "-s -w -X main.Version=$VER -X github.com/fundus/node/internal/api.SourceFingerprint=$fp $pqFlag" -o (Join-Path $bund "bin\fundus-node-linux-$arch") ./cmd/fundus-node
         }
         Run "Build fundus-helper ($arch)" {
-            & $GO build -trimpath -ldflags "-s -w -X main.Version=$VER" -o (Join-Path $bund "bin\fundus-helper-linux-$arch") ./cmd/fundus-helper
+            & $GO build -trimpath -ldflags "-s -w -X main.Version=$VER $pqFlag" -o (Join-Path $bund "bin\fundus-helper-linux-$arch") ./cmd/fundus-helper
         }
         Ok "linux/$arch"
     }
@@ -327,6 +339,7 @@ $manifestJson = (& $FA sign --version $VER --desc $desc --zip $bundleZip --url $
 if ($LASTEXITCODE -ne 0) { Fail "Signieren fehlgeschlagen" }
 try { $mf = $manifestJson | ConvertFrom-Json } catch { Fail "fundus-admin lieferte kein gueltiges JSON" }
 if ($mf.version -ne $VER -or -not $mf.signature) { Fail "Manifest unvollstaendig (Version/Signatur)" }
+if (-not $mf.pq_signature) { Fail "Manifest ohne ML-DSA-Unterschrift (fundus-admin zu alt?)" }
 Ok "signiert, Hash $($mf.node_argon2.Substring(0,16))..."
 
 if ($DryRun) {

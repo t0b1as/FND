@@ -1311,6 +1311,7 @@ func (s *Server) getSession(c *gin.Context) *Session {
 	}
 	if sess != nil {
 		sess.lastActive.Store(time.Now().Unix()) // Aktivität für die Präsenz
+		s.pqMerken(sess.identity)                // R957: ML-DSA-Schlüssel der Wallet bereithalten
 	}
 	return sess
 }

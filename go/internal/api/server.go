@@ -290,6 +290,11 @@ func (s *Server) WithOrderBook(node p2pNode) *Server {
 func (s *Server) WithChain(bc *chain.Blockchain, mp *chain.Mempool) *Server {
 	s.chain = bc
 	s.mempool = mp
+	// R957: ML-DSA-Schlüssel der Wallets – doppelt unterschreiben, hinterlegen.
+	if bc != nil && mp != nil {
+		chain.PQSigner = s.pqSigner
+		go s.pqSchleife()
+	}
 	// Node-Wallet-Adresse für Storage-Reward-Mint ableiten (Einreicher des
 	// Reward-Tx). Ohne gültigen Key bleibt nodeWalletAddr nil → kein Mint.
 	if s.cfg != nil && s.cfg.WalletPrivKey != "" {
@@ -542,7 +547,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R956"
+const NodeRevision = "R958"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).

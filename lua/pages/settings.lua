@@ -507,6 +507,8 @@ ngx.print([[
           '<br>Öffentlicher Schlüssel: <code style="word-break:break-all">' + n.eigener_pub + '</code>' +
           (n.eingebaut ? (n.passt ? ' ✓ im Release eingebaut.' : ' ⚠ Im Release steckt ein ANDERER Schlüssel – Einträge sind für diesen Node nicht lesbar.')
                        : ' ⚠ Nicht im Release eingebaut.') +
+          '<br>' + (n.pq ? (n.pq_passt ? '✓ Quantensicher: Einträge werden zusätzlich mit ML-KEM-768 versiegelt.' : '⚠ Im Release steckt ein anderer ML-KEM-Schlüssel als auf diesem Node.')
+                         : '⚠ Diesem Node fehlt der ML-KEM-Teil des Schlüssels – neu versiegelte Einträge sind hier nicht lesbar. <button type="button" class="btn-sm" id="nl-herausgeber">Schlüssel vervollständigen</button>') +
           '<br>Den privaten Schlüssel enthält die Sicherung dieses Nodes – ohne ihn sind die Adressen verloren.';
       } else {
         h += (n.eingebaut ? 'Hier bleiben die Adressen unlesbar, solange der Herausgeber-Schlüssel nicht eingespielt ist.' : 'Noch kein Herausgeber festgelegt – Zustimmungen warten auf diesem Node.') +
@@ -515,7 +517,7 @@ ngx.print([[
       el('nl-netz').innerHTML = h;
       var hb = el('nl-herausgeber');
       if (hb) hb.onclick = async function(){
-        var k = prompt('Privaten Herausgeber-Schlüssel einfügen (Inhalt von newsletter-herausgeber.key).\nLeer lassen = neuen Schlüssel erzeugen. Nur EIN Node im Netz sollte Herausgeber sein.', '');
+        var k = prompt('Privaten Herausgeber-Schlüssel einfügen (Inhalt von newsletter-herausgeber.key, eine Zeile).\nLeer lassen = neuen Schlüssel erzeugen. Nur EIN Node im Netz sollte Herausgeber sein.', '');
         if (k === null) return;
         try { await api('POST', '/api/v1/admin/mail/newsletter/herausgeber', {schluessel: k.trim()}); nlLaden(); }
         catch(e){ el('nl-out').textContent = '✗ ' + e.message; }

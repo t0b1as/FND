@@ -715,6 +715,25 @@ und/oder eine Treasury).
 
 ---
 
+## 10a. Quantensichere Unterschriften (R957, ab Block 1.000.000)
+
+Hybrid: ML-DSA-65 (FIPS 204) zusätzlich zu secp256k1 – beide müssen stimmen. Adressen bleiben.
+
+- **TxPQKey (0x50):** Payload = öffentlicher ML-DSA-65-Schlüssel (1952 Byte). Erste Hinterlegung:
+  Fee 0, Signature = secp256k1 (65) ‖ ML-DSA-65 (3309) mit dem NEUEN Schlüssel, Konto braucht
+  Guthaben oder Stake. Wechsel: Fee 1 FND, ML-DSA-Unterschrift mit dem ALTEN Schlüssel.
+  Vor Block 1.000.000 ungültig.
+- **Transaktionen:** Hat der Absender einen Schlüssel, ist Signature = secp256k1 ‖ ML-DSA-65 über
+  signingBytes (Kontext `fundus-tx-v1`). Ohne Schlüssel genau 65 Byte.
+- **Blöcke:** Hat der Proposer (Stand vor dem Block) einen Schlüssel, ist Commit[1] die
+  ML-DSA-65-Unterschrift über den Header-Hash (Kontext `fundus-block-v1`).
+- **TxSlash:** Hat der Beschuldigte einen Schlüssel, trägt der Beweis zusätzlich PQSigA/PQSigB
+  (an die Payload angehängt).
+- **State-Wurzel:** Die Merkle-Wurzel der Schlüssel (Adresse → Hash) wird angehängt, sobald es
+  mindestens einen gibt.
+- Der ML-DSA-Seed stammt aus den Seed-Wörtern (`BLAKE3("fundus-mldsa65-v1\n" + Wörter)`), nie aus
+  dem secp256k1-Schlüssel.
+
 ## 11. Offene Parameter (vor Genesis festzulegen)
 
 | Parameter | Vorschlag | Anmerkung |

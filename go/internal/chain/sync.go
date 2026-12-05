@@ -101,6 +101,11 @@ func (bc *Blockchain) ImportBlock(blk *Block) error {
 		if err := VerifyBlockConsensusAt(blk, bc.valSet, prevTS); err != nil {
 			return fmt.Errorf("chain: Konsens-Prüfung fehlgeschlagen: %w", err)
 		}
+		// R957: zweite Unterschrift, wenn der Proposer einen ML-DSA-Schlüssel
+		// hinterlegt hat (Stand vor diesem Block).
+		if err := verifyPQBlock(blk, bc.state.pqKeys[blk.Header.Proposer]); err != nil {
+			return err
+		}
 	}
 	// Volle Validierung gegen den aktuellen Head (Höhe, prev_hash, tx_root,
 	// state_root) auf dem echten State.

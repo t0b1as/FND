@@ -33,6 +33,36 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R958:** Offene Punkte aus R957 (vor dem ersten Deploy):
+      - Update-Manifeste doppelt unterschrieben (secp256k1 + ML-DSA-65). Der öffentliche
+        ML-DSA-Schlüssel wird beim Release-Bau im Programm verankert (push-release.ps1 →
+        fundus-admin pq-pub → -ldflags); der Seed liegt als FUNDUS_RELEASE_PQ_SEED in der
+        Schlüsseldatei (beim ersten Lauf erzeugt – Datei neu sichern). Nodes mit verankertem
+        Schlüssel lehnen Manifeste ohne gültige ML-DSA-Unterschrift ab. fundus-admin A2,
+        push-release Skript-Version 4.
+      - Newsletter-Siegel hybrid: X25519 + ML-KEM-768 (Siegel „v2:“), Schlüsseldatei und
+        newsletter_herausgeber.pub mit zweitem Feld; alte Siegel bleiben lesbar.
+      - Gründungs-Validatoren dürfen ihren ML-DSA-Schlüssel auch mit leerer Wallet hinterlegen.
+- [ ] PQ offen: öffentlichen Release-Schlüssel (pq-pub) fest in release_pq.pub eintragen, damit
+      auch lokal gebaute Programme (deploy-fundus.ps1) ihn kennen; Messenger, Dateifreigaben,
+      Feed (X25519-Paarschlüssel → zusätzlich ML-KEM), selbst-verschlüsselte Daten und
+      Partner-Schlüssel (hängen am X25519-Schlüssel), Fundus-ID (Ed25519); Quittungen.
+- [x] **R957:** Quantensichere Unterschriften auf der Chain ab Block 1.000.000 (Konsensänderung –
+      ALLE Pis müssen vorher aktualisiert sein). Hybrid: ML-DSA-65 (FIPS 204) zusätzlich zu
+      secp256k1, beide müssen stimmen; Adressen und Guthaben bleiben.
+      - TxPQKey (0x50) hinterlegt den ML-DSA-Schlüssel eines Kontos (erste Hinterlegung frei,
+        mit Besitznachweis; Wechsel 1 FND, nur mit dem alten Schlüssel).
+      - Danach braucht jede Transaktion des Kontos beide Unterschriften (65 + 3309 Byte).
+      - Blöcke eines Validators mit Schlüssel tragen eine zweite Unterschrift (Commit[1]).
+      - Double-Sign-Beweis gegen einen Validator mit Schlüssel braucht beide ML-DSA-Unterschriften.
+      - Bis zur ersten Hinterlegung bleiben State-Wurzel und Gültigkeit unverändert.
+      - Node hinterlegt selbsttätig: Node-Wallet (Seed aus node.seed, sonst node.pq im
+        Datenordner – MITSICHERN) und die Wallets angemeldeter Nutzer (Seed aus den Wörtern,
+        nie aus dem secp256k1-Schlüssel). Wallet-Seite zeigt den Stand, GET /api/v1/chain/pq.
+      - ML-DSA: Kopie von crypto/internal/fips140/mldsa aus Go 1.26 (internal/mldsa).
+- [ ] Chain: Konten ohne ML-DSA-Schlüssel bleiben so angreifbar wie bisher (Entscheidung:
+      Pflicht-Höhe/Einfrieren ja oder nein); hinterlegte Fremd-Wallets aus der Zeit vor R957
+      müssen einmal neu hinterlegt werden.
 - [x] **R956:** Spiele. Betreiber lädt ein Spiel als ZIP hoch (Einstellungen → Spiele, max. 300 MB):
       index.html (auch im Unterordner) oder spiel.json bestimmt die Wurzel, übernommen werden nur
       Web-Dateien, gzip-Fassungen werden vorab erzeugt. Öffentlich unter /spiele und

@@ -61,6 +61,8 @@ type State struct {
 	// allen Nodes gleich gesetzt sein, damit alle dieselben SolCredits gültig
 	// finden. Standard: Null-Adresse = Brücke deaktiviert.
 	bridgeAuthority Address
+	// pqKeys (R957): hinterlegter ML-DSA-65-Schlüssel je Konto (1952 Byte).
+	pqKeys map[Address][]byte
 	// erfassung (R823): Saldo jedes Kontos beim ERSTEN Zugriff innerhalb einer
 	// gemessenen Einheit (Transaktion oder Stake-Freigabe). Nur während des
 	// Buchungsindex gesetzt; sonst nil und ohne Wirkung. Kein Konsenszustand –
@@ -80,6 +82,7 @@ func NewState() *State {
 		tokens:   make(map[[32]byte]*CommodityToken),
 		redeemedReceipts: make(map[[32]byte]bool),
 		redeemedSolTxs:   make(map[[32]byte]bool),
+		pqKeys:           make(map[Address][]byte),
 	}
 }
 
@@ -142,7 +145,19 @@ func (s *State) ApplyTransaction(tx *Transaction, feeCollector, producer Address
 	if err := tx.VerifySignature(); err != nil {
 		return err
 	}
+	// R957: Konto mit hinterlegtem ML-DSA-Schlüssel → beide Unterschriften.
+	// Ohne Schlüssel bleibt es bei genau 65 Byte (Ausnahme: die erste
+	// Hinterlegung, die applyPQKey mit dem neuen Schlüssel prüft).
+	if pq := s.pqKeys[tx.From]; pq != nil {
+		if err := verifyPQTx(tx, pq); err != nil {
+			return err
+		}
+	} else if len(tx.Signature) != secpSigLen && tx.Type != TxPQKey {
+		return errors.New("chain: ML-DSA-Unterschrift ohne hinterlegten Schlüssel")
+	}
 	switch tx.Type {
+	case TxPQKey:
+		return s.applyPQKey(tx, feeCollector, producer, height)
 	case TxTransfer:
 		return s.applyTransfer(tx, feeCollector, producer)
 	case TxStake:
@@ -265,6 +280,12 @@ func (s *State) Root() [32]byte {
 	buf = append(buf, stkRoot[:]...)
 	buf = append(buf, slsRoot[:]...)
 	buf = append(buf, htlcRoot[:]...)
+	// R957: ML-DSA-Schlüssel – nur wenn es welche gibt, damit die Wurzel bis
+	// zur ersten Hinterlegung (frühestens PQActivationHeight) unverändert bleibt.
+	if len(s.pqKeys) > 0 {
+		pq := s.pqRoot()
+		buf = append(buf, pq[:]...)
+	}
 	return chainHash(buf)
 }
 

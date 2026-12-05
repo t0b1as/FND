@@ -680,6 +680,19 @@ func main() {
 				}
 				if vs, verr := chain.FoundingValidatorSet(); verr == nil {
 					bc.SetConsensus(vs, consensusKey)
+					// R957: ML-DSA-Schlüssel dieses Nodes – zweite Unterschrift
+					// unter Blöcken und Node-Transaktionen ab Block 1.000.000.
+					if consensusKey != nil {
+						if seed, ausDatei, perr := filestore.LoadOrCreateNodePQSeed(cfg.DataDir); perr != nil {
+							log.Error("ML-DSA-Schlüssel des Nodes nicht verfügbar – ab der Umstellung kann dieser Node keine Blöcke mehr signieren", zap.Error(perr))
+						} else if pk, kerr := chain.NewPQKey(seed); kerr == nil {
+							bc.SetPQSignKey(pk)
+							api.SetNodePQ(consensusKey, seed)
+							log.Info("ML-DSA-Schlüssel des Nodes bereit (Hybrid-Unterschrift ab Block "+fmt.Sprint(chain.PQActivationHeight)+")",
+								zap.Bool("aus_node_pq", ausDatei),
+								zap.String("hinweis", "node.pq im Datenordner mitsichern"))
+						}
+					}
 					self, canSign, inSet := bc.ConsensusSelf()
 					log.Info("PoA-Konsens aktiv (deterministisch: Gründer + Historie + Stake)",
 						zap.Int("validators", len(bc.ValidatorAddrs())),

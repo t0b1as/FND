@@ -664,6 +664,7 @@ var WAL_ARTEN = {
   gebuehr_einnahme:    ['Gebühreneinnahme', 'belohnung'],
   belohnung_validator: ['Validator-Anteil an Gebühren', 'belohnung'],
   belohnung_vorhaltung:['Vorhaltung und Übertragung', 'belohnung'],
+  pq_schluessel:       ['Quantensicherer Schlüssel hinterlegt', ''],
   stake:               ['Stake gebunden', ''],
   unstake:             ['Stake gelöst', ''],
   stake_freigabe:      ['Stake freigegeben', ''],
@@ -1253,6 +1254,31 @@ async function confirmSeedBackup(){
   ngx.print([==[
 <!-- R811: steht AUSSERHALB von .wallet-layout (die Karten darüber bekommen
      ihren Abstand von dort, gap:12px) – deshalb hier derselbe Abstand von Hand. -->
+<div class="w-card" id="pq-card" style="margin-top:12px;display:none">
+  <div class="w-head"><h3>Quantensichere Unterschrift</h3></div>
+  <div style="font-size:13px;line-height:1.5" id="pq-text"></div>
+</div>
+<script>
+(function(){
+  // R957: Stand der Umstellung auf die doppelte Unterschrift (secp256k1 + ML-DSA-65).
+  fetch('/api/v1/chain/pq', {credentials:'same-origin'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    if (!d) return;
+    var t = document.getElementById('pq-text'), w = d.wallet, z = [];
+    function zeile(x){ var p = document.createElement('div'); p.textContent = x; t.appendChild(p); }
+    if (!d.aktiv) zeile('Ab Block ' + d.ab_block.toLocaleString('de-DE') + ' unterschreibt jede Wallet zusätzlich mit ML-DSA-65 (jetzt Block ' + d.hoehe.toLocaleString('de-DE') + '). Dein Schlüssel wird dann selbsttätig hinterlegt.');
+    else zeile('Aktiv seit Block ' + d.ab_block.toLocaleString('de-DE') + '. Geschützte Konten im Netz: ' + d.konten + '.');
+    if (w) {
+      if (w.hinterlegt && w.bereit && !w.hinweis) zeile('✓ Diese Wallet ist geschützt: Jede Transaktion braucht beide Unterschriften.');
+      else if (w.unterwegs) zeile('⏳ Dein Schlüssel wird gerade auf der Chain hinterlegt.');
+      else if (d.aktiv && w.bereit && !w.hinterlegt) zeile('Dein Schlüssel wird hinterlegt, sobald die Wallet Guthaben hat.');
+      if (w.hinweis) zeile('⚠ ' + w.hinweis);
+      if (w.fehler) zeile('✗ ' + w.fehler);
+    }
+    document.getElementById('pq-card').style.display = '';
+  }).catch(function(){});
+})();
+</script>
+
 <div class="w-card" id="addrbook-card" style="margin-top:12px">
   <div class="w-head"><h3>Adressbuch</h3></div>
   <div class="w-body">

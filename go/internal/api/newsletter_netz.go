@@ -21,6 +21,8 @@ package api
 //     Zustimmung lokal und wird bei der nächsten Anmeldung versiegelt.
 
 import (
+	"bytes"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
@@ -61,7 +63,13 @@ const (
 var nlMu sync.Mutex // Schlüssel-, Warte- und Listendatei
 
 func nlPubAus(hexText string) []byte {
-	b, err := hex.DecodeString(strings.TrimSpace(hexText))
+	// Erstes Feld: X25519 (32 Byte hex). Ein zweites Feld trägt seit R958 den
+	// ML-KEM-Teil (newsletter_pq.go).
+	f := strings.Fields(hexText)
+	if len(f) == 0 {
+		return nil
+	}
+	b, err := hex.DecodeString(f[0])
 	if err != nil || len(b) != 32 {
 		return nil
 	}
@@ -107,7 +115,9 @@ func nlSchluessel(geheim, einmal, pub []byte) []byte {
 }
 
 // nlSiegeln: nur der Inhaber des privaten Schlüssels zu pub kann öffnen.
-func nlSiegeln(pub, klar []byte) (string, error) {
+// Mit kem (R958) hybrid: X25519 UND ML-KEM-768 – wer die Einträge heute
+// mitschneidet, kann sie auch dann nicht öffnen, wenn die Kurve später fällt.
+func nlSiegeln(pub []byte, kem *mlkem.EncapsulationKey768, klar []byte) (string, error) {
 	var e [32]byte
 	if _, err := rand.Read(e[:]); err != nil {
 		return "", err
@@ -120,7 +130,13 @@ func nlSiegeln(pub, klar []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	aead, err := chacha20poly1305.NewX(nlSchluessel(geheim, einmal, pub))
+	vorsatz, kopf, schluessel := "", append([]byte{}, einmal...), nlSchluessel(geheim, einmal, pub)
+	if kem != nil {
+		geheimKEM, ct := kem.Encapsulate()
+		vorsatz, kopf = nlSiegelV2, append(kopf, ct...)
+		schluessel = nlSchluesselV2(geheim, geheimKEM, einmal, ct, pub)
+	}
+	aead, err := chacha20poly1305.NewX(schluessel)
 	if err != nil {
 		return "", err
 	}
@@ -128,13 +144,22 @@ func nlSiegeln(pub, klar []byte) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	aus := append(append([]byte{}, einmal...), nonce...)
-	return base64.StdEncoding.EncodeToString(aead.Seal(aus, nonce, klar, nil)), nil
+	var ad []byte // v1: ohne Zusatzdaten (wie seit R953); v2: Kopf gebunden
+	if kem != nil {
+		ad = append([]byte{}, kopf...)
+	}
+	aus := append(append([]byte{}, kopf...), nonce...)
+	return vorsatz + base64.StdEncoding.EncodeToString(aead.Seal(aus, nonce, klar, ad)), nil
 }
 
-func nlOeffnen(priv []byte, siegel string) ([]byte, error) {
-	b, err := base64.StdEncoding.DecodeString(siegel)
-	if err != nil || len(b) < 32+24+16 {
+func nlOeffnen(priv []byte, kemDK *mlkem.DecapsulationKey768, siegel string) ([]byte, error) {
+	v2 := strings.HasPrefix(siegel, nlSiegelV2)
+	b, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(siegel, nlSiegelV2))
+	kopfLen := 32
+	if v2 {
+		kopfLen += mlkem.CiphertextSize768
+	}
+	if err != nil || len(b) < kopfLen+24+16 {
 		return nil, errors.New("Siegel unlesbar")
 	}
 	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
@@ -145,11 +170,23 @@ func nlOeffnen(priv []byte, siegel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := chacha20poly1305.NewX(nlSchluessel(geheim, b[:32], pub))
+	schluessel := nlSchluessel(geheim, b[:32], pub)
+	var ad []byte
+	if v2 {
+		if kemDK == nil {
+			return nil, errors.New("Siegel braucht den ML-KEM-Schlüssel des Herausgebers")
+		}
+		geheimKEM, err := kemDK.Decapsulate(b[32:kopfLen])
+		if err != nil {
+			return nil, err
+		}
+		schluessel, ad = nlSchluesselV2(geheim, geheimKEM, b[:32], b[32:kopfLen], pub), b[:kopfLen]
+	}
+	aead, err := chacha20poly1305.NewX(schluessel)
 	if err != nil {
 		return nil, err
 	}
-	return aead.Open(nil, b[32:56], b[56:], nil)
+	return aead.Open(nil, b[kopfLen:kopfLen+24], b[kopfLen+24:], ad)
 }
 
 type nlInhalt struct {
@@ -164,7 +201,7 @@ func nlSignaturText(fid, stand, aktiv, siegel string) []byte {
 
 // nlVeroeffentlichen: Eintrag des Kontos schreiben und verteilen.
 // email leer = Widerruf.
-func (s *Server) nlVeroeffentlichen(c *gin.Context, id *identity.Identity, email string, pub []byte) error {
+func (s *Server) nlVeroeffentlichen(c *gin.Context, id *identity.Identity, email string, pub []byte, kem *mlkem.EncapsulationKey768) error {
 	if s.store == nil {
 		return errors.New("Speicher nicht verfügbar")
 	}
@@ -174,7 +211,7 @@ func (s *Server) nlVeroeffentlichen(c *gin.Context, id *identity.Identity, email
 	if email != "" {
 		klar, _ := json.Marshal(nlInhalt{Email: email, Zeit: jetzt.Unix(), Text: nlTextVers})
 		var err error
-		if siegel, err = nlSiegeln(pub, klar); err != nil {
+		if siegel, err = nlSiegeln(pub, kem, klar); err != nil {
 			return err
 		}
 		aktiv = "1"
@@ -271,7 +308,7 @@ func (s *Server) nlStatus(c *gin.Context) {
 	wartet := s.nlWartendLesen()[fid]
 	nlMu.Unlock()
 	if pub := s.nlHerausgeberPub(); wartet != "" && pub != nil {
-		if s.nlVeroeffentlichen(c, sess.identity, wartet, pub) == nil {
+		if s.nlVeroeffentlichen(c, sess.identity, wartet, pub, s.nlKEMPub()) == nil {
 			s.nlWartendSetzen(fid, "")
 			wartet = ""
 		}
@@ -315,7 +352,7 @@ func (s *Server) nlZustimmen(c *gin.Context) {
 	fid := strings.ToLower(sess.identity.FundusID)
 	wartet := false
 	if pub := s.nlHerausgeberPub(); pub != nil {
-		if err := s.nlVeroeffentlichen(c, sess.identity, email, pub); err != nil {
+		if err := s.nlVeroeffentlichen(c, sess.identity, email, pub, s.nlKEMPub()); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
@@ -340,7 +377,7 @@ func (s *Server) nlAblehnen(c *gin.Context) {
 	if s.store != nil {
 		if rec, err := s.store.Get(storage.RecordNewsletterAbo, "nlabo:"+fid); err == nil && rec != nil && rec.Data != nil {
 			if a, _ := rec.Data["aktiv"].(string); a == "1" {
-				if err := s.nlVeroeffentlichen(c, sess.identity, "", nil); err != nil {
+				if err := s.nlVeroeffentlichen(c, sess.identity, "", nil, nil); err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 					return
 				}
@@ -395,6 +432,7 @@ func (s *Server) nlNetzAbgleichen() (offen []string) {
 	if priv == nil || s.store == nil {
 		return nil
 	}
+	kemDK := s.nlEigenerKEM() // R958: für hybrid versiegelte Einträge
 	recs, err := s.store.List(storage.RecordNewsletterAbo)
 	if err != nil {
 		return nil
@@ -425,15 +463,19 @@ func (s *Server) nlNetzAbgleichen() (offen []string) {
 			m[fid] = e
 		}
 		geaendert = true
+		standAlt := e.Stand
 		e.Stand = stand
 		if aktiv != "1" {
 			e.Aktiv = false
 			continue
 		}
-		klar, err := nlOeffnen(priv, siegel)
+		klar, err := nlOeffnen(priv, kemDK, siegel)
 		var in nlInhalt
 		if err != nil || json.Unmarshal(klar, &in) != nil || !validEmail(in.Email) {
-			e.Aktiv = false // an einen anderen Schlüssel versiegelt oder beschädigt
+			// An einen anderen Schlüssel versiegelt, beschädigt – oder hybrid
+			// versiegelt, und der ML-KEM-Teil fehlt hier noch (R958). Stand
+			// nicht fortschreiben: Mit vollständigem Schlüssel klappt es später.
+			e.Aktiv, e.Stand = false, standAlt
 			continue
 		}
 		neu := strings.ToLower(in.Email)
@@ -606,7 +648,8 @@ func (s *Server) nlNetzGueltig(e newsletterEmpfaenger) bool {
 
 // nlNetzStand: Zahlen für die Übersicht.
 func (s *Server) nlNetzStand() gin.H {
-	aus := gin.H{"herausgeber": s.nlEigenerSchluessel() != nil, "eingebaut": strings.TrimSpace(nlHerausgeberEingebaut) != ""}
+	aus := gin.H{"herausgeber": s.nlEigenerSchluessel() != nil, "eingebaut": strings.TrimSpace(nlHerausgeberEingebaut) != "",
+		"pq_eingebaut": nlKEMPubAus(nlHerausgeberEingebaut) != nil}
 	if p := s.nlHerausgeberPub(); p != nil {
 		aus["pub"] = hex.EncodeToString(p)
 	}
@@ -615,6 +658,10 @@ func (s *Server) nlNetzStand() gin.H {
 		aus["eigener_pub"] = hex.EncodeToString(eigen)
 		ein := nlPubAus(nlHerausgeberEingebaut)
 		aus["passt"] = ein == nil || hex.EncodeToString(ein) == hex.EncodeToString(eigen)
+		// R958: ML-KEM-Teil – hat ihn dieser Node, und versiegeln die Nodes damit?
+		dk, einKEM := s.nlEigenerKEM(), nlKEMPubAus(nlHerausgeberEingebaut)
+		aus["pq"] = dk != nil
+		aus["pq_passt"] = dk != nil && (einKEM == nil || bytes.Equal(einKEM.Bytes(), dk.EncapsulationKey().Bytes()))
 		nlMu.Lock()
 		best, wart := 0, 0
 		for _, e := range s.nlNetzLesen() {
@@ -653,33 +700,63 @@ func (s *Server) nlHerausgeberWerden(c *gin.Context) {
 		return
 	}
 	// R954: vorhandenen Schlüssel einspielen (statt einen neuen zu erzeugen).
+	// R958: „<X25519 hex> <ML-KEM-Seed hex>“ – der zweite Teil macht das Siegel
+	// quantensicher; er lässt sich zu einem vorhandenen Schlüssel nachreichen.
 	var req struct {
 		Schluessel string `json:"schluessel"`
 	}
 	_ = c.ShouldBindJSON(&req)
-	vorgabe := nlPubAus(req.Schluessel)
-	if strings.TrimSpace(req.Schluessel) != "" && vorgabe == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Der Schlüssel muss aus 64 Hex-Zeichen bestehen."})
-		return
+	felder := strings.Fields(req.Schluessel)
+	var vorgabe, vorgabeKEM []byte
+	if len(felder) > 0 {
+		vorgabe = nlPubAus(felder[0])
+		if vorgabe == nil || len(felder) > 2 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Der Schlüssel muss aus 64 Hex-Zeichen bestehen (dahinter wahlweise der ML-KEM-Teil)."})
+			return
+		}
+		if len(felder) == 2 {
+			if vorgabeKEM = nlKEMSeedAus(felder[1]); vorgabeKEM == nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Der ML-KEM-Teil muss aus 128 Hex-Zeichen bestehen."})
+				return
+			}
+		}
 	}
 	nlMu.Lock()
-	priv := s.nlEigenerSchluessel()
-	if priv != nil && vorgabe != nil && hex.EncodeToString(priv) != hex.EncodeToString(vorgabe) {
+	priv, kem := s.nlEigenerSchluessel(), s.nlEigenerKEMSeed()
+	if priv != nil && vorgabe != nil && !bytes.Equal(priv, vorgabe) {
 		nlMu.Unlock()
 		c.JSON(http.StatusConflict, gin.H{"error": "Auf diesem Node liegt bereits ein anderer Herausgeber-Schlüssel."})
 		return
 	}
+	if kem != nil && vorgabeKEM != nil && !bytes.Equal(kem, vorgabeKEM) {
+		nlMu.Unlock()
+		c.JSON(http.StatusConflict, gin.H{"error": "Auf diesem Node liegt bereits ein anderer ML-KEM-Schlüssel."})
+		return
+	}
+	neu := false
 	if priv == nil {
+		neu = true
 		priv = vorgabe
-		if priv == nil {
-			priv = make([]byte, 32)
-			if _, err := rand.Read(priv); err != nil {
+		if priv == nil { // ganz neu: beide Teile erzeugen
+			priv, vorgabeKEM = make([]byte, 32), make([]byte, mlkem.SeedSize)
+			_, e1 := rand.Read(priv)
+			_, e2 := rand.Read(vorgabeKEM)
+			if e1 != nil || e2 != nil {
 				nlMu.Unlock()
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Zufallszahlen nicht verfügbar"})
 				return
 			}
 		}
-		if err := os.WriteFile(s.nlSchluesselPfad(), []byte(hex.EncodeToString(priv)+"\n"), 0o600); err != nil {
+	}
+	if kem == nil && vorgabeKEM != nil {
+		kem, neu = vorgabeKEM, true
+	}
+	if neu {
+		zeile := hex.EncodeToString(priv)
+		if kem != nil {
+			zeile += " " + hex.EncodeToString(kem)
+		}
+		if err := os.WriteFile(s.nlSchluesselPfad(), []byte(zeile+"\n"), 0o600); err != nil {
 			nlMu.Unlock()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -687,6 +764,10 @@ func (s *Server) nlHerausgeberWerden(c *gin.Context) {
 	}
 	nlMu.Unlock()
 	pub, _ := curve25519.X25519(priv, curve25519.Basepoint)
+	aus := gin.H{"ok": true, "pub": hex.EncodeToString(pub), "pq": kem != nil}
+	if dk := s.nlEigenerKEM(); dk != nil {
+		aus["pub_kem"] = hex.EncodeToString(dk.EncapsulationKey().Bytes())
+	}
 	go s.nlBestaetigungenSenden()
-	c.JSON(http.StatusOK, gin.H{"ok": true, "pub": hex.EncodeToString(pub)})
+	c.JSON(http.StatusOK, aus)
 }

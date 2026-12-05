@@ -48,16 +48,28 @@ func (s *Server) loadWalletLink(id *identity.Identity) {
 	if err != nil {
 		return
 	}
+	// 32 Byte = nur der Wallet-Schlüssel (vor R957); 64 = dazu der ML-DSA-Seed.
 	plain, err := identity.Decrypt(raw, id.LinkKey())
-	if err != nil || len(plain) != 32 {
+	if err != nil || (len(plain) != 32 && len(plain) != 64) {
 		return
 	}
-	k, err := crypto.ToECDSA(plain)
+	k, err := crypto.ToECDSA(plain[:32])
+	var pq []byte
+	if len(plain) == 64 {
+		pq = append(pq, plain[32:]...)
+	}
 	for i := range plain {
 		plain[i] = 0
 	}
 	if err == nil {
-		id.SetChainKey(k)
+		id.SetChainKeyPQ(k, pq)
+		if fremd, _ := rec.Data["pq"].(string); pq == nil && fremd == "fremd" {
+			pqMu.Lock()
+			pqFremd[strings.ToLower(id.FundusID)] = true
+			pqMu.Unlock()
+		} else if pq == nil {
+			go s.pqLinkNachziehen(id) // R957: Seed aus den Login-Wörtern, falls es deren Wallet ist
+		}
 	}
 }
 
@@ -130,7 +142,7 @@ func (s *Server) walletOpen(c *gin.Context) {
 	if own && sess != nil && sess.identity != nil && linked == "" {
 		// Eigene Wallet für diese Sitzung merken (nur wenn keine andere
 		// hinterlegt ist – die hinterlegte hat Vorrang).
-		sess.identity.SetChainKey(k)
+		sess.identity.SetChainKeyPQ(k, s.pqSeedAusAnfrage(sess, req)) // R957
 	} else {
 		k.D.SetInt64(0) // nur angesehen → Schlüssel verwerfen
 	}
@@ -181,6 +193,11 @@ func (s *Server) walletLink(c *gin.Context) {
 		}
 	}
 	raw := crypto.FromECDSA(k)
+	// R957: ML-DSA-Seed derselben Wallet mit ablegen (aus deren Wörtern).
+	pqSeed := s.pqSeedAusAnfrage(sess, req)
+	if len(pqSeed) == 32 {
+		raw = append(raw, pqSeed...)
+	}
 	enc, err := identity.Encrypt(raw, sess.identity.LinkKey())
 	for i := range raw {
 		raw[i] = 0
@@ -195,7 +212,7 @@ func (s *Server) walletLink(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	sess.identity.SetChainKey(k)
+	sess.identity.SetChainKeyPQ(k, pqSeed)
 	s.ensureKeyDir(c, sess.identity) // Verzeichnis: Fundus-ID ↔ Wallet-Adresse
 	if tok, err := c.Cookie("fundus_session"); err == nil {
 		s.persistSession(tok, sess.identity) // Neustart-fest inkl. Wallet

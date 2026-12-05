@@ -3,6 +3,7 @@ package chain
 import (
 	"crypto/ecdsa"
 	"errors"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/crypto"
 )
@@ -30,6 +31,20 @@ func SignTransaction(tx *Transaction, priv *ecdsa.PrivateKey) error {
 	if priv == nil {
 		return errors.New("chain: kein Schlüssel")
 	}
+	if err := signSecp(tx, priv); err != nil {
+		return err
+	}
+	// R957: Konten mit hinterlegtem ML-DSA-Schlüssel unterschreiben doppelt.
+	if PQSigner != nil {
+		if k := PQSigner(tx.From); k != nil {
+			return pqSignTx(tx, k)
+		}
+	}
+	return nil
+}
+
+// signSecp setzt From und die secp256k1-Unterschrift (65 Byte).
+func signSecp(tx *Transaction, priv *ecdsa.PrivateKey) error {
 	tx.From = PubkeyToAddress(&priv.PublicKey)
 	digest := chainHash(tx.signingBytes())
 	sig, err := crypto.Sign(digest[:], priv)
@@ -40,13 +55,16 @@ func SignTransaction(tx *Transaction, priv *ecdsa.PrivateKey) error {
 	return nil
 }
 
+func newZero() *big.Int { return new(big.Int) }
+
 // recoverSender stellt die Absenderadresse aus der Signatur wieder her.
 func (tx *Transaction) recoverSender() (Address, error) {
-	if len(tx.Signature) != 65 {
-		return Address{}, errors.New("chain: Signatur muss 65 Bytes sein")
+	// 65 Byte secp256k1, dahinter optional die ML-DSA-65-Unterschrift (R957).
+	if len(tx.Signature) != secpSigLen && len(tx.Signature) != hybridSigLen {
+		return Address{}, errors.New("chain: Signatur muss 65 Bytes sein (oder 65 + ML-DSA-65)")
 	}
 	digest := chainHash(tx.signingBytes())
-	pub, err := crypto.SigToPub(digest[:], tx.Signature)
+	pub, err := crypto.SigToPub(digest[:], tx.Signature[:secpSigLen])
 	if err != nil {
 		return Address{}, err
 	}

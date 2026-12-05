@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/mlkem"
 	"encoding/hex"
 	"net/http/httptest"
 	"os"
@@ -21,14 +22,14 @@ func TestNewsletterNetzR953(t *testing.T) {
 	priv, fremd := make([]byte, 32), make([]byte, 32)
 	priv[0], fremd[0] = 7, 9
 	pub, _ := curve25519.X25519(priv, curve25519.Basepoint)
-	siegel, err := nlSiegeln(pub, []byte("hallo"))
+	siegel, err := nlSiegeln(pub, nil, []byte("hallo"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k, err := nlOeffnen(priv, siegel); err != nil || string(k) != "hallo" {
+	if k, err := nlOeffnen(priv, nil, siegel); err != nil || string(k) != "hallo" {
 		t.Fatal("öffnen", err)
 	}
-	if _, err := nlOeffnen(fremd, siegel); err == nil {
+	if _, err := nlOeffnen(fremd, nil, siegel); err == nil {
 		t.Fatal("fremder Schlüssel öffnet")
 	}
 	if strings.Contains(siegel, "hallo") {
@@ -48,7 +49,7 @@ func TestNewsletterNetzR953(t *testing.T) {
 	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/", nil)
-	if err := s.nlVeroeffentlichen(c, id, "Nutzer@Beispiel.de", pub); err != nil {
+	if err := s.nlVeroeffentlichen(c, id, "Nutzer@Beispiel.de", pub, nil); err != nil {
 		t.Fatal(err)
 	}
 	fid := strings.ToLower(id.FundusID)
@@ -103,5 +104,68 @@ func TestNewsletterNetzR953(t *testing.T) {
 func TestNewsletterSchluesselR954(t *testing.T) {
 	if nlPubAus(nlHerausgeberEingebaut) == nil {
 		t.Fatal("öffentlicher Herausgeber-Schlüssel fehlt im Release")
+	}
+}
+
+func TestNewsletterSiegelPQR958(t *testing.T) {
+	priv := make([]byte, 32)
+	priv[0] = 7
+	pub, _ := curve25519.X25519(priv, curve25519.Basepoint)
+	dk, _ := mlkem.GenerateKey768()
+	fremd, _ := mlkem.GenerateKey768()
+	siegel, err := nlSiegeln(pub, dk.EncapsulationKey(), []byte("hallo"))
+	if err != nil || !strings.HasPrefix(siegel, nlSiegelV2) {
+		t.Fatal(err, siegel[:8])
+	}
+	if k, err := nlOeffnen(priv, dk, siegel); err != nil || string(k) != "hallo" {
+		t.Fatal("öffnen", err)
+	}
+	// X25519 allein (gebrochene Kurve) reicht nicht
+	if _, err := nlOeffnen(priv, nil, siegel); err == nil {
+		t.Fatal("ohne ML-KEM geöffnet")
+	}
+	if _, err := nlOeffnen(priv, fremd, siegel); err == nil {
+		t.Fatal("mit fremdem ML-KEM-Schlüssel geöffnet")
+	}
+	// alte Siegel (v1) bleiben lesbar, auch wenn der Herausgeber den ML-KEM-Teil hat
+	alt, _ := nlSiegeln(pub, nil, []byte("alt"))
+	if k, err := nlOeffnen(priv, dk, alt); err != nil || string(k) != "alt" {
+		t.Fatal("v1", err)
+	}
+	// ganzer Weg hybrid: Konto versiegelt, Herausgeber mit beiden Teilen liest
+	{
+		store, err := storage.New(t.TempDir(), zap.NewNop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		hs := &Server{cfg: &config.Config{DataDir: t.TempDir()}, store: store, log: zap.NewNop()}
+		id := testIdent(t, "about")
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/", nil)
+		if err := hs.nlVeroeffentlichen(c, id, "pq@beispiel.de", pub, dk.EncapsulationKey()); err != nil {
+			t.Fatal(err)
+		}
+		// Herausgeber nur mit X25519: Eintrag bleibt unlesbar
+		_ = os.WriteFile(hs.nlSchluesselPfad(), []byte(hex.EncodeToString(priv)+"\n"), 0o600)
+		if len(hs.nlNetzAbgleichen()) != 0 {
+			t.Fatal("hybrid versiegelter Eintrag ohne ML-KEM gelesen")
+		}
+	}
+	// eingebauter Schlüssel dieses Releases: beide Teile vorhanden und gültig
+	if nlPubAus(nlHerausgeberEingebaut) == nil || nlKEMPubAus(nlHerausgeberEingebaut) == nil {
+		t.Fatal("newsletter_herausgeber.pub: ML-KEM-Teil fehlt")
+	}
+	// Schlüsseldatei mit beiden Teilen → Node ist Herausgeber mit ML-KEM
+	seed := make([]byte, mlkem.SeedSize)
+	seed[3] = 9
+	s := &Server{cfg: &config.Config{DataDir: t.TempDir()}}
+	_ = os.WriteFile(s.nlSchluesselPfad(), []byte(hex.EncodeToString(priv)+" "+hex.EncodeToString(seed)+"\n"), 0o600)
+	if s.nlEigenerSchluessel() == nil || s.nlEigenerKEM() == nil {
+		t.Fatal("Schlüsseldatei nicht gelesen")
+	}
+	if nlPubAus(nlHerausgeberEingebaut) == nil { // sonst gilt der eingebaute
+		if s.nlKEMPub() == nil {
+			t.Fatal("eigener ML-KEM-Schlüssel nicht genutzt")
+		}
 	}
 }

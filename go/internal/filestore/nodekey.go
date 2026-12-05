@@ -2,6 +2,8 @@ package filestore
 
 import (
 	"crypto/ecdsa"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,4 +109,56 @@ func loadOrCreateNodeWallet(keyDir string) (*NodeWalletInfo, error) {
 // eine Identität zum Staken und für den Konsens braucht.
 func LoadOrCreateNodeWallet(keyDir string) (*NodeWalletInfo, error) {
 	return loadOrCreateNodeWallet(keyDir)
+}
+
+// LoadOrCreateNodePQSeed liefert den Seed für den ML-DSA-Schlüssel dieses
+// Nodes (R957, zweite Unterschrift unter Blöcken und Node-Transaktionen).
+// Aus node.seed, wenn die Wörter im Klartext vorliegen – dann ist der Schlüssel
+// mit denselben Wörtern wiederherstellbar. Sonst (verschlüsselte Seed, alter
+// Hex-Schlüssel, konfigurierter Schlüssel) aus der Datei node.pq, die beim
+// ersten Mal zufällig erzeugt wird und MITGESICHERT werden muss: Ist einmal
+// ein Schlüssel auf der Chain hinterlegt, kommt die Node-Wallet ohne ihn
+// nicht mehr an ihr Guthaben.
+func LoadOrCreateNodePQSeed(keyDir string) (seed []byte, ausDatei bool, err error) {
+	if keyDir == "" {
+		return nil, false, fmt.Errorf("filestore: kein Verzeichnis für node.pq")
+	}
+	pqPath := filepath.Join(keyDir, "node.pq")
+	if raw, err := os.ReadFile(pqPath); err == nil {
+		b, derr := hexDecode32(strings.TrimSpace(string(raw)))
+		if derr != nil {
+			return nil, true, fmt.Errorf("filestore: node.pq unlesbar: %w", derr)
+		}
+		return b, true, nil
+	}
+	if raw, err := os.ReadFile(filepath.Join(keyDir, nodeSeedFile)); err == nil {
+		if words := strings.Fields(string(raw)); len(words) >= 12 {
+			s, derr := identity.DerivePQSeed(words)
+			if derr == nil {
+				// Festhalten: Wird node.seed später verschlüsselt (und der
+				// Klartext entfernt), muss der Schlüssel derselbe bleiben.
+				_ = os.WriteFile(pqPath, []byte(hex.EncodeToString(s)+"\n"), 0o600)
+			}
+			return s, false, derr
+		}
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, true, err
+	}
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		return nil, true, err
+	}
+	if err := os.WriteFile(pqPath, []byte(hex.EncodeToString(b)+"\n"), 0o600); err != nil {
+		return nil, true, fmt.Errorf("filestore: node.pq schreiben: %w", err)
+	}
+	return b, true, nil
+}
+
+func hexDecode32(s string) ([]byte, error) {
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != 32 {
+		return nil, fmt.Errorf("32 Bytes hex erwartet")
+	}
+	return b, nil
 }

@@ -101,6 +101,7 @@ type Identity struct {
 	// Chain-Argon2-Durchlauf machen muss.
 	chainAddrCache string   // secp256k1-Adresse (0x…) – nur wenn bekannt (hinterlegt/geöffnet)
 	chainKey       *ecdsa.PrivateKey // hinterlegter/abgeleiteter Wallet-Schlüssel (RAM)
+	pqSeed         []byte            // R957: Seed des ML-DSA-Schlüssels DIESER Wallet (aus deren Wörtern)
 	seedWords      []string // 30 BIP39-Wörter (für Wallet-Export/-Anzeige)
 
 	DerivedAt time.Time
@@ -123,8 +124,51 @@ func (id *Identity) SetChainKey(k *ecdsa.PrivateKey) {
 	if k == nil {
 		return
 	}
+	if id.chainKey != nil && id.chainKey.D != nil && k.D != nil && id.chainKey.D.Cmp(k.D) != 0 {
+		id.pqSeed = nil // andere Wallet → deren ML-DSA-Seed ist ein anderer
+	}
 	id.chainKey = k
 	id.chainAddrCache = blake3Address(&k.PublicKey)
+}
+
+// SetChainKeyPQ hinterlegt Wallet-Schlüssel und den ML-DSA-Seed derselben
+// Wallet (aus deren Seed-Wörtern, DerivePQSeed).
+func (id *Identity) SetChainKeyPQ(k *ecdsa.PrivateKey, pqSeed []byte) {
+	if k == nil {
+		return
+	}
+	id.SetChainKey(k)
+	if len(pqSeed) == 32 {
+		id.pqSeed = append([]byte(nil), pqSeed...)
+	}
+}
+
+// PQSeed: ML-DSA-Seed der Wallet dieser Sitzung (Kopie) oder nil.
+func (id *Identity) PQSeed() []byte {
+	if len(id.pqSeed) != 32 {
+		return nil
+	}
+	return append([]byte(nil), id.pqSeed...)
+}
+
+// DerivePQSeed leitet den Seed des ML-DSA-Schlüssels (R957) aus den
+// Seed-Wörtern einer Wallet ab. Bewusst NICHT aus dem secp256k1-Schlüssel:
+// Der wäre bei einem Bruch der Kurve aus dem öffentlichen Schlüssel
+// errechenbar. Die Wörter selbst tragen genug Entropie (oder sind bei
+// E-Mail+Passwort schon das Ergebnis von Argon2) – ein Hash genügt.
+func DerivePQSeed(words []string) ([]byte, error) {
+	norm := make([]string, 0, len(words))
+	for _, w := range words {
+		w = textunicode.NFC.String(strings.TrimFunc(w, unicode.IsSpace))
+		if w != "" {
+			norm = append(norm, w)
+		}
+	}
+	if len(norm) == 0 {
+		return nil, fmt.Errorf("identity: keine Seed-Wörter")
+	}
+	h := blake3Sum256([]byte("fundus-mldsa65-v1\n" + strings.Join(norm, "\n")))
+	return h[:], nil
 }
 
 // DeriveChainNow leitet die Wallet der Login-Seed-Wörter ab (256 MiB, t=4)
@@ -137,7 +181,8 @@ func (id *Identity) DeriveChainNow() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id.SetChainKey(k)
+	pq, _ := DerivePQSeed(id.seedWords)
+	id.SetChainKeyPQ(k, pq)
 	return id.chainAddrCache, nil
 }
 
@@ -164,7 +209,8 @@ func (id *Identity) ChainPrivateKey() (*ecdsa.PrivateKey, error) {
 	}
 	k, err := DerivePrivateKeyFromSeed(id.seedWords)
 	if err == nil {
-		id.SetChainKey(k)
+		pq, _ := DerivePQSeed(id.seedWords)
+		id.SetChainKeyPQ(k, pq)
 		cp := *k
 		cp.D = new(big.Int).Set(k.D)
 		return &cp, nil
@@ -1093,6 +1139,7 @@ type SessionSecret struct {
 	Words     []string `json:"w"`
 	ChainAddr string   `json:"c,omitempty"`
 	ChainKey  []byte   `json:"k,omitempty"` // hinterlegter Wallet-Schlüssel (32 Bytes)
+	PQSeed    []byte   `json:"q,omitempty"` // R957: ML-DSA-Seed dieser Wallet (32 Bytes)
 }
 
 // ExportSessionSecret liefert die Geheimnisse dieser Identität für die
@@ -1105,6 +1152,7 @@ func (id *Identity) ExportSessionSecret() SessionSecret {
 	}
 	if id.chainKey != nil {
 		sec.ChainKey = crypto.FromECDSA(id.chainKey)
+		sec.PQSeed = id.PQSeed()
 	}
 	return sec
 }
@@ -1132,7 +1180,7 @@ func FromSessionSecret(sec SessionSecret) (*Identity, error) {
 	}
 	if len(sec.ChainKey) == 32 {
 		if k, err := crypto.ToECDSA(sec.ChainKey); err == nil {
-			id.SetChainKey(k)
+			id.SetChainKeyPQ(k, sec.PQSeed)
 		}
 	}
 	return id, nil

@@ -79,6 +79,8 @@ func txArt(b chain.Buchung, feeCollector chain.Address) string {
 
 func txTypArt(t chain.TxType) string {
 	switch t {
+	case chain.TxPQKey:
+		return "pq_schluessel"
 	case chain.TxTransfer:
 		return "ueberweisung"
 	case chain.TxStake:
