@@ -33,6 +33,11 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R961:** Ausführungen (Varianten) an Angeboten + Dubletten aus dem Shop-Import:
+  - Angebot mit `variants` (Name, Preis, aus), gemeinsamer Bestand; Auswahl auf der Angebotsseite, Preisprüfung im Node (Escrow `variant`, PayPal `variante`), Warenkorb je Ausführung, Bearbeiten-Feld.
+  - Shop-Import legt je Produkt EIN Angebot an, übernimmt vorhandene (`shop_key`) statt neu anzulegen, speichert die Ablage zwischendurch.
+  - `shop_zusammen.go`: vorhandene Dubletten/Varianten-Angebote zusammenführen (automatisch nach dem Start, Knopf in den Einstellungen), ohne die Quelle.
+  - Offen: Bestand je Ausführung (bisher gemeinsam); Ausführungen im Formular „Angebot anlegen“ (bisher nur Bearbeiten/Import).
 - [x] **R958:** Offene Punkte aus R957 (vor dem ersten Deploy):
       - Update-Manifeste doppelt unterschrieben (secp256k1 + ML-DSA-65). Der öffentliche
         ML-DSA-Schlüssel wird beim Release-Bau im Programm verankert (push-release.ps1 →

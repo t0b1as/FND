@@ -321,6 +321,23 @@ return function(captures)
                 '<span class="qty-total" id="buy-total"></span></div>',
                 remaining, (price_min > 0 and string.format("%.2f", price_min) or "0"), remaining)
         end
+        -- R961: Ausführungen (Farbe, Größe …) – ein Angebot, Auswahl beim Kauf
+        local varPicker = ""
+        if type(record.data.variants) == "table" and #record.data.variants > 0 then
+            local opt = { '<option value="" data-preis="">– bitte wählen –</option>' }
+            for _, v in ipairs(record.data.variants) do
+                if type(v) == "table" and v.name and tonumber(v.price) then
+                    local aus = v.aus == true
+                    opt[#opt + 1] = string.format('<option value="%s" data-preis="%.2f"%s>%s – %s FND%s</option>',
+                        render.html_escape(tostring(v.name)), tonumber(v.price), aus and " disabled" or "",
+                        render.html_escape(tostring(v.name)), (string.format("%.2f", tonumber(v.price)):gsub("%.", ",")),
+                        aus and " (nicht erhältlich)" or "")
+                end
+            end
+            varPicker = '<div class="qty-pick var-pick"><label for="var-wahl">Ausführung</label>' ..
+                '<select id="var-wahl" onchange="onVarChange()">' .. table.concat(opt) .. '</select></div>'
+        end
+        qtyPicker = varPicker .. qtyPicker
         -- Restbestand über dem Kaufbereich (nur bei mehreren Stück)
         buySection = stockRow .. string.format([==[
   <div class="buy-box" id="buy-box" data-shipping="%s" data-ship="%s" data-cpk="%s" data-cfid="%s" data-creator="%s">
@@ -543,6 +560,7 @@ async function sendSaleMessage(buyBox, listingId, escrowId, k, sellerWallet) {
   const zeilen = [
     '\uD83D\uDED2 Verkauft: \u201E' + titel + '\u201C',
     '',
+    ...(k.variante ? ['Ausführung: ' + k.variante] : []),
     'Menge: ' + (k.menge || 1) + (k.summe ? '   \u00B7   Betrag: ' + k.summe + ' FND' : ''),
     'Übergabe: ' + (k.versand ? 'Versand' : 'Abholung'),
     'Zahlung: im Escrow eingefroren (' + (escrowId || '').slice(0, 12) + '\u2026)',
@@ -757,6 +775,23 @@ async function deleteListing(id) {
     }
 }
 
+// R961: gewählte Ausführung. null = Angebot hat keine; name '' = noch nicht gewählt.
+function varWahl() {
+    const el = document.getElementById('var-wahl');
+    if (!el) return null;
+    const o = el.options[el.selectedIndex];
+    return { name: el.value, preis: parseFloat((o && o.getAttribute('data-preis')) || '0') || 0 };
+}
+function onVarChange() {
+    const v = varWahl();
+    if (!v || !v.name) { updateBuyTotal(); document.dispatchEvent(new Event('fnd-variante')); return; }
+    const q = document.getElementById('buy-qty');
+    if (q) q.setAttribute('data-unit', v.preis.toFixed(2));
+    const pp = document.getElementById('pp-box');
+    if (pp) pp.dataset.preis = v.preis.toFixed(2);
+    updateBuyTotal();
+    document.dispatchEvent(new Event('fnd-variante'));
+}
 // Gewählte Stückzahl (1, wenn es keine Auswahl gibt)
 function buyQty() {
     const el = document.getElementById('buy-qty');
@@ -775,7 +810,7 @@ function updateStockAfterPurchase(bought) {
         qtyEl.value = String(Math.min(parseInt(qtyEl.value, 10) || 1, Math.max(1, left)));
         const maxLbl = document.querySelector('.qty-max');
         if (maxLbl) maxLbl.textContent = 'von ' + left;
-        if (left <= 1) { const p = document.querySelector('.qty-pick'); if (p) p.style.display = 'none'; }
+        if (left <= 1) { const p = document.querySelector('.qty-pick:not(.var-pick)'); if (p) p.style.display = 'none'; }
     } else if (row) {
         const m = row.textContent.match(/(\d+)/);
         if (m) left = Math.max(0, parseInt(m[1], 10) - bought);
@@ -812,6 +847,10 @@ async function startEscrow(listingId, sellerWallet, amountFnd) {
     // Bei Versand: Versandadresse muss ausgefüllt sein.
     const buyBox = document.getElementById('buy-box');
     const isShipping = isShippingChosen();
+    // R961: Preis der gewählten Ausführung
+    const ausf = varWahl();
+    if (ausf && !ausf.name) { alert('Bitte zuerst eine Ausführung wählen.'); return; }
+    if (ausf) amountFnd = ausf.preis.toFixed(2);
     // Gesamtbetrag: Stückpreis × Anzahl + ggf. Versand (R579) – vorher stand in
     // der Bestätigung nur der Einzelpreis.
     const totalFnd = amountFnd
@@ -851,6 +890,7 @@ async function startEscrow(listingId, sellerWallet, amountFnd) {
                 seller: sellerWallet,
                 words: words,
                 quantity: buyQty(),
+                variant: ausf ? ausf.name : undefined,
                 delivery: isShipping ? 'shipping' : 'pickup',
                 // als Zeichenkette: der Node erwartet amount_fnd als Text
                 amount_fnd: totalFnd || undefined
@@ -892,6 +932,7 @@ async function startEscrow(listingId, sellerWallet, amountFnd) {
         // ablehnte.
         const benachrichtigt = await sendSaleMessage(buyBox, listingId, escrowId, {
             menge: buyQty(),
+            variante: ausf ? ausf.name : '',
             summe: totalFnd || amountFnd || '',
             versand: isShipping,
             adresse: isShipping ? shipAddress : ''
@@ -1194,8 +1235,11 @@ code           { font-family:monospace; font-size:11px; background:var(--bg); co
   var M = window.FundusMarktPayPal, d = box.dataset;
   function anzahl(){ var q = document.getElementById('buy-qty'); var n = q ? parseInt(q.value, 10) || 1 : 1; return Math.max(1, Math.min(n, +d.max || 1)); }
   function versand(){ if (d.versandMoeglich !== '1') return false; var r = document.querySelector('input[name="deliv"]:checked'); return !!(r && r.value === 'shipping'); }
+  function ausf(){ return typeof varWahl === 'function' ? varWahl() : null; } // R961
+  function fehltWahl(){ var a = ausf(); return !!(a && !a.name); }
   function summe(){ return (+d.preis) * anzahl() + (versand() ? (+d.versandkosten || 0) : 0); }
-  function zeigen(){ document.getElementById('pp-summe').textContent = M.euro(summe()) + (versand() ? ' inkl. Versand' : ''); }
+  function zeigen(){ document.getElementById('pp-summe').textContent = fehltWahl() ? 'bitte Ausführung wählen' : M.euro(summe()) + (versand() ? ' inkl. Versand' : ''); }
+  document.addEventListener('fnd-variante', zeigen);
   function melde(t){ document.getElementById('pp-status').textContent = t; document.getElementById('pp-status').classList.toggle('hidden', !t); }
   document.addEventListener('input', function(e){ if (e.target && (e.target.id === 'buy-qty')) zeigen(); });
   document.addEventListener('change', function(e){ if (e.target && e.target.name === 'deliv') zeigen(); });
@@ -1203,7 +1247,7 @@ code           { font-family:monospace; font-size:11px; background:var(--bg); co
     if (!i.bereit) return; // Node ohne PayPal-Zugang: kein PayPal-Kauf
     box.style.display = '';
     zeigen();
-    M.knopf('#pp-knopf', function(){ return [{ listing_id: d.id, anzahl: anzahl(), versand: versand() }]; }, {
+    M.knopf('#pp-knopf', function(){ var a = ausf(); return [{ listing_id: d.id, anzahl: anzahl(), versand: versand(), variante: a ? a.name : '' }]; }, {
       meldung: melde,
       fertig: function(x){
         document.getElementById('pp-knopf').style.display = 'none';
@@ -1213,7 +1257,9 @@ code           { font-family:monospace; font-size:11px; background:var(--bg); co
     }).catch(function(e){ melde('✗ ' + e.message); });
   });
   document.getElementById('wk-btn').onclick = function(){
-    M.warenkorb.hinzu({ id: d.id, titel: d.titel, preis: +d.preis, anzahl: anzahl(), max: +d.max, versand: versand(),
+    var a = ausf();
+    if (fehltWahl()) { melde('Bitte zuerst eine Ausführung wählen.'); return; }
+    M.warenkorb.hinzu({ id: d.id, titel: d.titel, variante: a ? a.name : '', preis: +d.preis, anzahl: anzahl(), max: +d.max, versand: versand(),
       versand_moeglich: d.versandMoeglich === '1', versandkosten: +d.versandkosten || 0, empf: d.empf });
     this.textContent = '✓ Im Warenkorb';
     document.getElementById('wk-link').style.display = '';

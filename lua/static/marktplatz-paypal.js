@@ -68,7 +68,8 @@
   function wkLesen() { try { var l = JSON.parse(localStorage.getItem(WK_SCHLUESSEL) || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
   function wkSchreiben(l) { try { localStorage.setItem(WK_SCHLUESSEL, JSON.stringify(l)); } catch (e) {} wkAnzeigen(); }
   function wkHinzu(p) {
-    var l = wkLesen(), da = l.filter(function (x) { return x.id === p.id; })[0];
+    // R961: je Ausführung eine eigene Position
+    var l = wkLesen(), da = l.filter(function (x) { return x.id === p.id && (x.variante || "") === (p.variante || ""); })[0];
     if (da) { da.anzahl = Math.min((da.anzahl || 1) + (p.anzahl || 1), p.max || 99); da.versand = p.versand; }
     else l.push(p);
     wkSchreiben(l);

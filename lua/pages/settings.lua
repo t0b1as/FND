@@ -2186,6 +2186,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn btn-primary" id="ss-speichern" style="width:auto">Speichern</button>
       <button type="button" class="btn" id="ss-jetzt" style="width:auto">Jetzt importieren</button>
+      <button type="button" class="btn" id="ss-zusammen" style="width:auto" title="Mehrfach angelegte Produkte und einzelne Varianten-Angebote zu je einem Angebot mit Auswahl zusammenführen">Dubletten zusammenführen</button>
       <button type="button" class="btn btn-danger" id="ss-entfernen" style="width:auto">Alle importierten Angebote löschen</button>
       <span id="ss-meldung" class="set-hint"></span>
     </div>
@@ -2223,6 +2224,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
         $('ss-lauf').innerHTML = (l.laeuft ? '<b>Läuft …</b> seit ' + zeit(l.start) : '<b>' + zeit(l.ende) + '</b>') +
           (l.fehler ? ' · <span style="color:var(--danger,#e5484d)">✗ ' + esc(l.fehler) + '</span>' :
             ' · neu ' + (l.neu || 0) + ', geändert ' + (l.geaendert || 0) + ', unverändert ' + (l.unveraendert || 0) + ', gelöscht ' + (l.geloescht || 0) +
+            (l.zusammen ? ', zusammengeführt ' + l.zusammen : '') +
             (l.wartend ? ', <b>wartend ' + l.wartend + '</b>' : '') + (l.uebersprungen ? ', übersprungen ' + l.uebersprungen + ' (digital)' : '')) +
           ((l.hinweise || []).length ? '<ul style="margin:6px 0 0 18px;padding:0">' + l.hinweise.map(function(h){ return '<li>' + esc(h) + '</li>'; }).join('') + '</ul>' : '');
       }
@@ -2257,6 +2259,10 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
         if (d.error) { $('ss-meldung').textContent = '✗ ' + d.error; return; }
         senden('/abgleich', {}, function(x){ return x.laeuft ? 'Läuft bereits …' : '✓ Import gestartet – das Laden der Bilder dauert ein paar Minuten.'; });
       }).catch(function(){ $('ss-meldung').textContent = '✗ Fehlgeschlagen.'; });
+  };
+  $('ss-zusammen').onclick = function(){
+    if (!confirm('Mehrfach angelegte Produkte zusammenführen? Je Produkt bleibt ein Angebot mit Auswahl der Ausführung, die übrigen werden gelöscht.')) return;
+    senden('/zusammen', {}, function(d){ return (d.zusammen || d.entfernt) ? '✓ ' + (d.zusammen || 0) + ' Produkte zusammengeführt, ' + (d.entfernt || 0) + ' Angebote entfernt.' : '✓ Keine Dubletten gefunden.'; });
   };
   $('ss-entfernen').onclick = function(){
     if (!confirm('Alle aus dem Shop importierten Angebote endgültig löschen?')) return;

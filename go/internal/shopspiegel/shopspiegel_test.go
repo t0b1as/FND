@@ -31,12 +31,15 @@ func TestAufbereiten(t *testing.T) {
 	if len(hinweise) != 1 || !strings.Contains(hinweise[0], "Ohne Preis") {
 		t.Fatalf("hinweise %v", hinweise)
 	}
-	if len(es) != 4 {
-		t.Fatalf("erwartet 4 Einträge, %d", len(es))
+	if len(es) != 3 {
+		t.Fatalf("erwartet 3 Einträge (ein Angebot je Produkt), %d", len(es))
 	}
 	b := es[0]
-	if b.Schluessel != "2:Blau" || b.Titel != "Rollschleifer – Blau" || b.Preis != 99.99 || b.Streichpreis != 120 || b.Bestand != -1 {
-		t.Fatalf("Variante falsch: %+v", b)
+	if b.Schluessel != "2" || b.Titel != "Rollschleifer" || b.Preis != 99.99 || b.Streichpreis != 120 || b.Bestand != -1 {
+		t.Fatalf("Produkt mit Ausführungen falsch: %+v", b)
+	}
+	if len(b.Varianten) != 2 || b.Varianten[0] != (Ausfuehrung{"Blau", 99.99, true}) || b.Varianten[1] != (Ausfuehrung{"Schwarz", 109.99, false}) {
+		t.Fatalf("Ausführungen %+v", b.Varianten)
 	}
 	if b.Versand != 0 { // ab 50 € frei
 		t.Fatalf("Versand frei erwartet, %v", b.Versand)
@@ -45,18 +48,14 @@ func TestAufbereiten(t *testing.T) {
 		t.Fatalf("Bilder %v", b.Bilder)
 	}
 	if !strings.Contains(b.Beschreibung, "<b>fett</b>") || !strings.Contains(b.Beschreibung, "<li>b &lt;x&gt;</li>") ||
-		!strings.HasPrefix(b.Beschreibung, "<p><b>Ausführung:</b> Blau</p>") {
+		strings.Contains(b.Beschreibung, "Ausführung:") {
 		t.Fatalf("HTML %q", b.Beschreibung)
 	}
-	s := es[1]
-	if s.Preis != 109.99 || s.Bestand != 0 || s.Streichpreis != 120 {
-		t.Fatalf("Schwarz %+v", s)
+	if es[1].Kategorie != "3D-Druck" || !es[1].Digital || es[1].Versand != 0 {
+		t.Fatalf("STL %+v", es[1])
 	}
-	if es[2].Kategorie != "3D-Druck" || !es[2].Digital || es[2].Versand != 0 {
-		t.Fatalf("STL %+v", es[2])
-	}
-	if es[3].Kategorie != "Ersatzteile" || es[3].Bestand != 3 || es[3].Versand != 4.90 || es[3].Preis != 19.90 {
-		t.Fatalf("Halter %+v", es[3])
+	if es[2].Kategorie != "Ersatzteile" || es[2].Bestand != 3 || es[2].Versand != 4.90 || es[2].Preis != 19.90 {
+		t.Fatalf("Halter %+v", es[2])
 	}
 	if es[0].Fingerabdruck() == es[1].Fingerabdruck() || es[0].Fingerabdruck() != es[0].Fingerabdruck() {
 		t.Fatal("Fingerabdruck")

@@ -3,8 +3,8 @@
 //
 // Der Shop (z.B. polymerschmie.de) stellt unter /feed.json seine Produkte
 // bereit. Dieses Paket liest den Feed und bereitet ihn zu Fundus-Angeboten
-// auf: Varianten werden zu eigenen Angeboten (Fundus kennt je Angebot genau
-// einen Preis), Shop-Kategorien werden auf Fundus-Kategorien abgebildet und
+// auf: Je Produkt EIN Angebot; Varianten werden zu dessen Ausführungen mit
+// eigenem Preis (R961 – vorher je Variante ein Angebot). Shop-Kategorien werden auf Fundus-Kategorien abgebildet und
 // der Beschreibungstext des Shops wird zu dem einfachen HTML, das der
 // Marktplatz anzeigt.
 //
@@ -66,19 +66,27 @@ type Variante struct {
 
 // Eintrag ist ein künftiges Fundus-Angebot.
 type Eintrag struct {
-	Schluessel    string   // stabil: "<id>" oder "<id>:<Variante>"
-	Titel         string   //
-	Beschreibung  string   // HTML (p, ul, li, b, br)
-	ShopKategorie string   //
-	Kategorie     string   // Fundus-Kategorie
-	Preis         float64  // EUR = FND
-	Streichpreis  float64  // 0 = keiner
-	Bestand       int      // -1 = unbegrenzt
-	Bilder        []string // absolute URLs
-	URL           string   // Produktseite im Shop
-	Versand       float64  // Versandkosten (Inland)
-	Digital       bool     //
-	Stichworte    []string //
+	Schluessel    string        // stabil: "<id>" (bis R960 je Variante "<id>:<Variante>")
+	Titel         string        //
+	Beschreibung  string        // HTML (p, ul, li, b, br)
+	ShopKategorie string        //
+	Kategorie     string        // Fundus-Kategorie
+	Preis         float64       // EUR = FND
+	Streichpreis  float64       // 0 = keiner
+	Bestand       int           // -1 = unbegrenzt
+	Bilder        []string      // absolute URLs
+	URL           string        // Produktseite im Shop
+	Versand       float64       // Versandkosten (Inland)
+	Digital       bool          //
+	Stichworte    []string      //
+	Varianten     []Ausfuehrung // leer = Produkt ohne Auswahl
+}
+
+// Ausfuehrung ist eine wählbare Variante eines Angebots.
+type Ausfuehrung struct {
+	Name       string
+	Preis      float64
+	Verfuegbar bool
 }
 
 // Lesen prüft und dekodiert den Feed.
@@ -281,6 +289,9 @@ func Aufbereiten(f *Feed, o Optionen) ([]Eintrag, []string) {
 			hinweise = append(hinweise, fmt.Sprintf("Produkt ohne Titel/ID übersprungen (%s)", p.Slug))
 			continue
 		}
+		if gesehen[schl] { // dasselbe Produkt zweimal in der Quelle
+			continue
+		}
 		grund, err := Euro(p.Price)
 		if err != nil {
 			hinweise = append(hinweise, fmt.Sprintf("„%s“: kein gültiger Preis", titel))
@@ -319,34 +330,64 @@ func Aufbereiten(f *Feed, o Optionen) ([]Eintrag, []string) {
 			gesehen[e.Schluessel] = true
 			continue
 		}
+		// R961: ein Angebot mit Ausführungen statt je Variante eines.
+		e := basis
+		e.Schluessel = schl
+		e.Titel = kuerzen(titel, 120)
+		e.Beschreibung = text
+		namen := map[string]bool{}
+		billig, billigFrei := math.Inf(1), math.Inf(1)
+		summe, unbegrenzt := 0, false
 		for _, v := range p.Variants {
-			name := strings.TrimSpace(v.Name)
-			if name == "" {
+			name := strings.Join(strings.Fields(v.Name), " ")
+			if name == "" || namen[strings.ToLower(name)] {
 				continue
 			}
+			namen[strings.ToLower(name)] = true
 			preis := grund
 			if v.Price != "" {
 				if vp, err := Euro(v.Price); err == nil {
 					preis = vp
 				}
 			}
-			e := basis
-			e.Schluessel = schl + ":" + name
-			if gesehen[e.Schluessel] {
+			if preis <= 0 {
 				continue
 			}
-			e.Titel = kuerzen(titel+" – "+name, 120)
-			e.Beschreibung = "<p><b>Ausführung:</b> " + html.EscapeString(name) + "</p>" + text
-			e.Preis = preis
-			if streich > preis {
-				e.Streichpreis = streich
+			b := bestand(v.Stock, v.InStock)
+			frei := b != 0
+			if b < 0 {
+				unbegrenzt = true
+			} else {
+				summe += b
 			}
-			e.Bestand = bestand(v.Stock, v.InStock)
-			e.Versand = Versandkosten(f, e.Preis, e.Digital)
-			e.Stichworte = append(append([]string{}, stich...), name)
-			out = append(out, e)
-			gesehen[e.Schluessel] = true
+			e.Varianten = append(e.Varianten, Ausfuehrung{Name: kuerzen(name, 80), Preis: preis, Verfuegbar: frei})
+			billig = math.Min(billig, preis)
+			if frei {
+				billigFrei = math.Min(billigFrei, preis)
+			}
 		}
+		if len(e.Varianten) == 0 {
+			hinweise = append(hinweise, fmt.Sprintf("„%s“: Varianten ohne Namen/Preis", titel))
+			continue
+		}
+		e.Preis = billigFrei
+		if math.IsInf(e.Preis, 1) {
+			e.Preis = billig
+		}
+		if len(e.Varianten) == 1 { // nur eine Ausführung: keine Auswahl nötig
+			e.Titel = kuerzen(titel+" – "+e.Varianten[0].Name, 120)
+			e.Varianten = nil
+		}
+		if streich > e.Preis {
+			e.Streichpreis = streich
+		}
+		e.Bestand = summe
+		if unbegrenzt {
+			e.Bestand = -1
+		}
+		e.Versand = Versandkosten(f, e.Preis, e.Digital)
+		out = append(out, e)
+		gesehen[e.Schluessel] = true
 	}
 	return out, hinweise
 }
@@ -411,6 +452,9 @@ func (e Eintrag) Fingerabdruck(extra ...string) string {
 		strconv.FormatFloat(e.Preis, 'f', 2, 64), strconv.FormatFloat(e.Streichpreis, 'f', 2, 64),
 		strconv.FormatFloat(e.Versand, 'f', 2, 64), strings.Join(e.Bilder, "\x1f"),
 		strings.Join(e.Stichworte, "\x1f"), strconv.FormatBool(e.Digital)}
+	for _, v := range e.Varianten {
+		teile = append(teile, v.Name, strconv.FormatFloat(v.Preis, 'f', 2, 64), strconv.FormatBool(v.Verfuegbar))
+	}
 	teile = append(teile, extra...)
 	for _, t := range teile {
 		h.Write([]byte(t))

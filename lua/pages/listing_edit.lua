@@ -29,6 +29,7 @@ return function(captures)
             sold_count  = tonumber(d.sold_count) or 0,
             price_min   = d.price_min,
             price_max   = d.price_max,
+            variants    = (type(d.variants) == "table" and #d.variants > 0) and d.variants or nil, -- R961
             condition   = d.condition or "",
             category    = d.category  or "",
             video_hash  = d.video_hash or "",
@@ -99,6 +100,9 @@ return function(captures)
     <textarea id="f-description" rows="5">%s</textarea></div>
   <div class="field"><label>%s</label>
     <input type="number" id="f-price" value="%.2f" min="0" step="0.01"></div>
+  <div class="field"><label for="f-variants">Ausführungen <span style="font-weight:400;opacity:.7">(optional – z.&nbsp;B. Farbe oder Größe)</span></label>
+    <textarea id="f-variants" rows="4" placeholder="Eine je Zeile:  Name | Preis&#10;Blau | 19,90&#10;Rot | 21,50 | aus"></textarea>
+    <div class="meta">Eine Ausführung je Zeile: <b>Name | Preis</b>. Mit <b>| aus</b> ist sie gerade nicht erhältlich. Käufer wählen beim Kauf; der Bestand gilt für alle zusammen, der Preis oben wird dann aus den Ausführungen übernommen.</div></div>
   <div class="field"><label>Verfügbare Stückzahl</label>
     <input type="number" id="f-quantity" min="0" step="1" value="%d">
     <div class="meta">%s</div></div>
@@ -281,6 +285,25 @@ async function resumableUpload(file, onProgress, redundancy) {
 // Vorschau-Frame aus dem gewählten Video ziehen (clientseitig, ohne Upload).
 
 
+// R961: Ausführungen als Text "Name | Preis | aus"
+(function(){
+    const v = (FUNDUS_STRINGS.prefill && FUNDUS_STRINGS.prefill.variants) || [];
+    const f = document.getElementById("f-variants");
+    if (f && Array.isArray(v)) f.value = v.map(x => x.name + " | " + (+x.price).toFixed(2).replace(".", ",") + (x.aus ? " | aus" : "")).join("\n");
+})();
+function variantenLesen() {
+    const out = [];
+    for (const z of (document.getElementById("f-variants").value || "").split("\n")) {
+        if (!z.trim()) continue;
+        const t = z.split("|").map(s => s.trim());
+        const preis = parseFloat((t[1] || "").replace(/[^0-9.,]/g, "").replace(",", "."));
+        if (!t[0] || !(preis > 0)) throw new Error("Ausführung „" + z.trim() + "“: bitte als Name | Preis angeben.");
+        const o = { name: t[0], price: preis };
+        if (/^(aus|nein|0)$/i.test(t[2] || "")) o.aus = true;
+        out.push(o);
+    }
+    return out;
+}
 async function submitEdit(e) {
     e.preventDefault();
     const btn = document.getElementById("submit-btn");
@@ -313,10 +336,11 @@ async function submitEdit(e) {
         payload.video_hashes = media.video_hashes;
     }
     try {
+        payload.variants = variantenLesen(); // leer = keine Ausführungen
         const resp = await fetch("/api/v1/listings/%s", {
             method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
         });
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        if (!resp.ok) { const f = await resp.json().catch(() => ({})); throw new Error(f.error || ("HTTP " + resp.status)); }
         st.innerHTML = '<span class="success">' + (FUNDUS_STRINGS.published||"OK") + '</span>';
         setTimeout(() => { location.href = "/listings/%s"; }, 1200);
     } catch(err) {

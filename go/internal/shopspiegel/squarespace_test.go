@@ -63,7 +63,8 @@ func TestSquarespace(t *testing.T) {
 	f := &Feed{Shop: "polymerschmie.de", Products: []Produkt{p, a, h}, Shipping: map[string]string{"DE": "4.90"}}
 	z, _ := Zuordnung(StandardZuordnung)
 	es, hw := Aufbereiten(f, Optionen{Zuordnung: z})
-	if len(es) != 4 || len(hw) != 0 || es[0].Schluessel != "rollschleifer:Blau" || es[3].Schluessel != "koenigsegg-amg-titan-duftbaum" {
+	if len(es) != 3 || len(hw) != 0 || es[0].Schluessel != "rollschleifer" || len(es[0].Varianten) != 2 || es[0].Bestand != -1 ||
+		es[0].Varianten[1] != (Ausfuehrung{"Schwarz", 120, true}) || es[2].Schluessel != "koenigsegg-amg-titan-duftbaum" {
 		t.Fatalf("Einträge %d %v", len(es), hw)
 	}
 }

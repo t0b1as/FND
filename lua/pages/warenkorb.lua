@@ -50,28 +50,37 @@ return function()
     l.forEach(function(p){ (gruppen[p.empf || '?'] = gruppen[p.empf || '?'] || []).push(p); });
     var h = '';
     Object.keys(gruppen).forEach(function(empf, gi){
-      var pos = gruppen[empf], summe = 0, ok = true;
+      var pos = gruppen[empf], summe = 0, ok = true, versandDrin = {}, jeAngebot = {};
+      pos.forEach(function(p){ jeAngebot[p.id] = (jeAngebot[p.id] || 0) + (p.anzahl || 1); });
       h += '<div class="wk-gruppe"><h2>Verkäufer ' + (gi + 1) + ' <span class="meta" style="font-weight:400">· PayPal: ' + esc(empf.indexOf('@') > 0 ? empf.replace(/^(.).*(@.*)$/, '$1…$2') : empf) + '</span></h2>';
       pos.forEach(function(p){
         var f = frisch[p.id], d = f && f.data, fehlt = '', max = p.max || 99;
         if (f === null || (d && !d.paypal)) { fehlt = 'nicht mehr per PayPal erhältlich'; ok = false; }
         else if (d) {
-          max = frei(d);
-          if (max < 1) { fehlt = 'ausverkauft'; ok = false; }
-          else if (p.anzahl > max) { p.anzahl = max; W.schreiben(l); }
-          p.preis = +d.price_min || p.preis; p.titel = d.title || p.titel;
+          // R961: Ausführungen teilen sich den Bestand des Angebots
+          max = frei(d) - (jeAngebot[p.id] - p.anzahl);
+          var vs = Array.isArray(d.variants) ? d.variants : [], v = null;
+          vs.forEach(function(x){ if (String(x.name).toLowerCase() === String(p.variante || '').toLowerCase()) v = x; });
+          if (vs.length && (!v || v.aus)) { fehlt = p.variante ? 'Ausführung nicht mehr erhältlich' : 'bitte im Angebot eine Ausführung wählen'; ok = false; }
+          else if (!vs.length && p.variante) { p.variante = ''; W.schreiben(l); }
+          else if (frei(d) < 1) { fehlt = 'ausverkauft'; ok = false; }
+          else if (max < 1) { fehlt = 'mehr als verfügbar – bitte Anzahl verringern'; ok = false; max = 1; }
+          else if (p.anzahl > max) { jeAngebot[p.id] -= p.anzahl - max; p.anzahl = max; W.schreiben(l); }
+          p.preis = (v ? +v.price : +d.price_min) || p.preis; p.titel = d.title || p.titel;
           p.versandkosten = +d.shipping_cost || 0; p.versand_moeglich = d.delivery === 'shipping';
           if (String(d.paypal).toLowerCase() !== String(p.empf).toLowerCase()) { p.empf = d.paypal; W.schreiben(l); }
         }
-        var vers = p.versand && p.versand_moeglich;
-        var betrag = p.preis * p.anzahl + (vers ? p.versandkosten : 0);
+        var vers = p.versand && p.versand_moeglich, k = p.id + '|' + (p.variante || '');
+        var versKosten = (vers && !fehlt && !versandDrin[p.id]) ? p.versandkosten : 0; // Versand je Angebot nur einmal
+        if (vers && !fehlt) versandDrin[p.id] = true;
+        var betrag = p.preis * p.anzahl + versKosten;
         if (!fehlt) summe += betrag;
         h += '<div class="wk-pos' + (fehlt ? ' fehlt' : '') + '"><img src="/api/v1/listings/' + encodeURIComponent(p.id) + '/thumb" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' +
-          '<div><div class="t"><a href="/listings/' + encodeURIComponent(p.id) + '">' + esc(p.titel) + '</a></div>' +
+          '<div><div class="t"><a href="/listings/' + encodeURIComponent(p.id) + '">' + esc(p.titel) + '</a>' + (p.variante ? ' <span class="m">· ' + esc(p.variante) + '</span>' : '') + '</div>' +
           '<div class="m">' + euro(p.preis) + ' je Stück' + (fehlt ? ' · <b>' + fehlt + '</b>' : '') + '</div>' +
-          (p.versand_moeglich ? '<label class="m"><input type="checkbox" data-versand="' + esc(p.id) + '"' + (vers ? ' checked' : '') + '> Versand' + (p.versandkosten ? ' (+' + euro(p.versandkosten) + ')' : '') + ' – sonst Abholung</label>' : '<div class="m">Abholung</div>') +
-          '</div><div class="r"><input type="number" min="1" max="' + max + '" value="' + p.anzahl + '" data-anzahl="' + esc(p.id) + '"' + (fehlt ? ' disabled' : '') + '>' +
-          '<div style="margin-top:4px"><b>' + euro(betrag) + '</b></div><button class="weg" data-weg="' + esc(p.id) + '">entfernen</button></div></div>';
+          (p.versand_moeglich ? '<label class="m"><input type="checkbox" data-versand="' + esc(k) + '"' + (vers ? ' checked' : '') + '> Versand' + (p.versandkosten ? ' (+' + euro(p.versandkosten) + ')' : '') + ' – sonst Abholung</label>' : '<div class="m">Abholung</div>') +
+          '</div><div class="r"><input type="number" min="1" max="' + max + '" value="' + p.anzahl + '" data-anzahl="' + esc(k) + '"' + (fehlt ? ' disabled' : '') + '>' +
+          '<div style="margin-top:4px"><b>' + euro(betrag) + '</b></div><button class="weg" data-weg="' + esc(k) + '">entfernen</button></div></div>';
       });
       h += '<div class="wk-summe"><span>Summe</span><span>' + euro(summe) + '</span></div>';
       if (!ppBereit) h += '<p class="meta">PayPal ist auf diesem Node nicht eingerichtet.</p>';
@@ -86,7 +95,7 @@ return function()
       var melde = function(t){ document.getElementById('wk-st-' + gi).textContent = t; };
       M.knopf('#wk-pp-' + gi, function(){
         return W.lesen().filter(function(p){ return p.empf === empf; })
-          .map(function(p){ return { listing_id: p.id, anzahl: p.anzahl, versand: !!(p.versand && p.versand_moeglich) }; });
+          .map(function(p){ return { listing_id: p.id, anzahl: p.anzahl, versand: !!(p.versand && p.versand_moeglich), variante: p.variante || '' }; });
       }, { meldung: melde, fertig: function(x){
         W.schreiben(W.lesen().filter(function(p){ return p.empf !== empf; }));
         zeichnen();
@@ -98,17 +107,18 @@ return function()
     });
   }
 
+  function sl(p){ return p.id + '|' + (p.variante || ''); }
   document.addEventListener('change', function(e){
     var t = e.target, l = W.lesen();
-    if (t.dataset.anzahl) { l.forEach(function(p){ if (p.id === t.dataset.anzahl) p.anzahl = Math.max(1, Math.min(+t.value || 1, +t.max || 99)); }); W.schreiben(l); zeichnen(); }
-    if (t.dataset.versand) { l.forEach(function(p){ if (p.id === t.dataset.versand) p.versand = t.checked; }); W.schreiben(l); zeichnen(); }
+    if (t.dataset.anzahl) { l.forEach(function(p){ if (sl(p) === t.dataset.anzahl) p.anzahl = Math.max(1, Math.min(+t.value || 1, +t.max || 99)); }); W.schreiben(l); zeichnen(); }
+    if (t.dataset.versand) { l.forEach(function(p){ if (sl(p) === t.dataset.versand) p.versand = t.checked; }); W.schreiben(l); zeichnen(); }
   });
   document.addEventListener('click', function(e){
     var id = e.target.dataset && e.target.dataset.weg; if (!id) return;
-    W.schreiben(W.lesen().filter(function(p){ return p.id !== id; })); zeichnen();
+    W.schreiben(W.lesen().filter(function(p){ return sl(p) !== id; })); zeichnen();
   });
 
-  Promise.all([M.info()].concat(W.lesen().map(function(p){ return holen(p.id).then(function(r){ frisch[p.id] = r; }); })))
+  Promise.all([M.info()].concat(W.lesen().map(function(p){ return p.id; }).filter(function(id, i, a){ return a.indexOf(id) === i; }).map(function(id){ return holen(id).then(function(r){ frisch[id] = r; }); })))
     .then(function(r){ ppBereit = !!(r[0] && r[0].bereit); zeichnen(); });
 })();
 </script>

@@ -405,7 +405,7 @@ function renderResultsPage() {
         '<th class="sortable" onclick="sortByColumn(\'distance\')">'+SRCHT.col_distance+sortArrow('distance')+'</th></tr></thead><tbody>';
     for (const it of pageItems) {
         const dist = (it.distance_km) ? (it.distance_km + ' km') : '–';
-        const price = it.price_min ? (parseFloat(it.price_min).toFixed(2) + ' FND') : '–';
+        const price = it.price_min ? ((parseFloat(it.price_max) > parseFloat(it.price_min) ? 'ab ' : '') + parseFloat(it.price_min).toFixed(2) + ' FND') : '–';
         // Auch in der Liste über die Angebots-ID nachschärfen (R626).
         let thumb = '';
         const gross = it.id ? ('/api/v1/listings/' + encodeURIComponent(it.id) + '/thumb') : '';
@@ -531,7 +531,7 @@ function pumpThumbQueue(){
 
 function renderHitCard(it){
     const favs = favSet();
-    const price = it.price_min ? (parseFloat(it.price_min).toFixed(2).replace('.', ',') + ' FND') : '–';
+    const price = it.price_min ? ((parseFloat(it.price_max) > parseFloat(it.price_min) ? 'ab ' : '') + parseFloat(it.price_min).toFixed(2).replace('.', ',') + ' FND') : '–';
     // Das im Angebot gespeicherte Vorschaubild ist nur 200 px groß (vom Browser
     // beim Hochladen erzeugt) – es dient als sofortiger Platzhalter, während das
     // scharfe Thumbnail des Nodes nachlädt.

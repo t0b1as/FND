@@ -14,8 +14,9 @@ package api
 // Angebote vor – angelegt unter dem Fundus-Konto des Betreibers, damit Käufer
 // mit FND (Escrow) oder PayPal direkt an ihn zahlen können:
 //
-//   - Je Produkt ein Angebot, je Variante ein eigenes (Fundus kennt genau einen
-//     Preis je Angebot).
+//   - Je Produkt EIN Angebot; Varianten werden dessen Ausführungen mit eigenem
+//     Preis (R961). Bis R960 gab es je Variante ein Angebot – diese werden
+//     zusammengeführt (shop_zusammen.go).
 //   - Bilder werden einmal geladen und in den FileStore gelegt; unveränderte
 //     Bilder werden nicht erneut geladen.
 //   - Geänderte Texte/Preise/Bilder werden übernommen, verschwundene Produkte
@@ -98,6 +99,7 @@ type shopSpiegelLauf struct {
 	Geaendert     int      `json:"geaendert"`
 	Unveraendert  int      `json:"unveraendert"`
 	Geloescht     int      `json:"geloescht"`
+	Zusammen      int      `json:"zusammen,omitempty"` // R961: Produkte, deren Varianten-Angebote vereint wurden
 	Wartend       int      `json:"wartend"`
 	Uebersprungen int      `json:"uebersprungen"`
 	Hinweise      []string `json:"hinweise,omitempty"`
@@ -314,6 +316,7 @@ func (s *Server) shopSpiegelSchleife() {
 			go s.shopSpiegelSchleife()
 		}
 	}()
+	shopZusammenGeprueft := false
 	sofort := false
 	select { // nach dem Start erst Luft holen – oder sofort, wenn angestoßen
 	case <-shopSpiegelAnstoss:
@@ -324,6 +327,10 @@ func (s *Server) shopSpiegelSchleife() {
 		shopSpiegelMu.Lock()
 		d := s.shopSpiegelLesen()
 		shopSpiegelMu.Unlock()
+		if !shopZusammenGeprueft { // R961: einmal nach dem Start, ohne neu zu importieren
+			shopZusammenGeprueft = true
+			s.shopNurZusammenfuehren()
+		}
 		if d.Config.FeedURL != "" {
 			faellig := time.Unix(d.Lauf.Ende, 0).Add(time.Duration(d.Config.IntervallMin) * time.Minute)
 			if sofort || (d.Config.Aktiv && (d.Lauf.Ende == 0 || time.Now().After(faellig))) ||
@@ -434,6 +441,12 @@ func (s *Server) shopSpiegelAbgleich() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	// R961: Angebote je Variante (bis R960) und doppelt angelegte zuerst
+	// zusammenführen – unabhängig davon, ob die Quelle noch erreichbar ist.
+	if z := s.shopZusammenfuehren(ctx, eintraege); z.Zusammen+z.Entfernt > 0 {
+		lauf.Zusammen, lauf.Geloescht = z.Zusammen, z.Entfernt
+		lauf.Hinweise = append(lauf.Hinweise, z.Hinweise...)
+	}
 	feed, sq, err := s.shopQuelleLesen(ctx, cfg.FeedURL, &lauf)
 	if err != nil {
 		fehler("Quelle nicht lesbar: " + err.Error())
@@ -465,6 +478,19 @@ func (s *Server) shopSpiegelAbgleich() {
 		paypal = s.kontoPayPal(cfg.Konto)
 	}
 	me := s.nodeID()
+	// R961: Angebote, die es schon gibt, aber nicht in der Ablage stehen (etwa
+	// weil der Node mitten im Import ausfiel), übernehmen statt neu anlegen.
+	vorhanden := map[string]*storage.Record{}
+	for k, l := range s.shopEigeneAngebote() {
+		vorhanden[k] = l[0]
+	}
+	zwischenspeichern := func() {
+		shopSpiegelMu.Lock()
+		akt := s.shopSpiegelLesen()
+		akt.Eintraege = eintraege
+		_ = s.shopSpiegelSchreiben(akt)
+		shopSpiegelMu.Unlock()
+	}
 
 	imFeed := map[string]bool{}
 	for _, e := range liste {
@@ -480,6 +506,12 @@ func (s *Server) shopSpiegelAbgleich() {
 				if r.OwnerID == me {
 					rec = r
 				}
+			}
+		}
+		if rec == nil {
+			if r := vorhanden[e.Schluessel]; r != nil {
+				rec = r
+				st = &shopSpiegelEintrag{ListingID: r.ID, Bestand: -2}
 			}
 		}
 		if rec == nil && ident == nil {
@@ -545,6 +577,18 @@ func (s *Server) shopSpiegelAbgleich() {
 			"image_hashes":  hashes,
 			"shop_key":      e.Schluessel,
 		}
+		// R961: Ausführungen (leere Liste entfernt frühere).
+		vl := make([]any, 0, len(e.Varianten))
+		for _, v := range e.Varianten {
+			m := map[string]any{"name": v.Name, "price": v.Preis}
+			if !v.Verfuegbar {
+				m["aus"] = true
+			}
+			vl = append(vl, m)
+		}
+		if len(vl) > 0 || rec != nil {
+			daten["variants"] = vl
+		}
 		if e.URL != "" {
 			daten["shop_url"] = e.URL
 			daten["shop_name"] = feed.Shop
@@ -584,6 +628,11 @@ func (s *Server) shopSpiegelAbgleich() {
 			}
 			st.ListingID = neu.ID
 			lauf.Neu++
+			if lauf.Neu%5 == 0 { // R961: Stand sichern – ein Ausfall mitten im Import legte sonst alles doppelt an
+				st.Titel, st.Fingerabdruck, st.Bestand = e.Titel, fp, e.Bestand
+				eintraege[e.Schluessel] = st
+				zwischenspeichern()
+			}
 		} else {
 			if err := s.shopSpiegelAendern(ctx, rec, daten); err != nil {
 				lauf.Hinweise = append(lauf.Hinweise, e.Titel+": "+err.Error())
@@ -868,7 +917,13 @@ func (s *Server) shopSpiegelAendern(ctx context.Context, rec *storage.Record, bo
 // shopSpiegelLoeschen: wie deleteListing – signierter Tombstone, damit die
 // anderen Nodes das Angebot ebenfalls entfernen.
 func (s *Server) shopSpiegelLoeschen(rec *storage.Record) error {
-	if s.fileStore != nil {
+	return s.shopSpiegelLoeschenMit(rec, true)
+}
+
+// shopSpiegelLoeschenMit: bilderWeg=false lässt die Bilder im FileStore – beim
+// Zusammenführen teilen sich die Angebote eines Produkts dieselben Bilder.
+func (s *Server) shopSpiegelLoeschenMit(rec *storage.Record, bilderWeg bool) error {
+	if s.fileStore != nil && bilderWeg {
 		if hashes, ok := rec.Data["image_hashes"].([]any); ok {
 			for _, h := range hashes {
 				if hs, ok := h.(string); ok && len(hs) == 64 {

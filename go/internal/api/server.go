@@ -549,7 +549,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R960"
+const NodeRevision = "R961"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).
@@ -880,6 +880,10 @@ func (s *Server) createListing(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if err := variantenNorm(body); err != nil { // R961: Ausführungen
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	// Beschreibung als Rich-Text sanitizen (nur sichere Formatierungs-Tags).
 	if desc, ok := body["description"].(string); ok {
 		body["description"] = sanitizeRichText(desc)
@@ -894,6 +898,7 @@ func (s *Server) createListing(c *gin.Context) {
 		body["price_min"] = p
 		body["price_max"] = p
 	}
+	variantenAnwenden(body) // R961: Preisfelder aus den Ausführungen
 	// Geo-Anreicherung: aus der PLZ Koordinaten + Geohash ableiten, damit
 	// das Angebot per Umkreissuche gefunden werden kann.
 	if plz, ok := body["plz"].(string); ok && plz != "" {
@@ -1078,6 +1083,10 @@ func (s *Server) updateListing(c *gin.Context) {
 	}
 	stripCreatorFields(body)                        // Ersteller ist nicht änderbar
 	if err := paypalFeldPruefen(body); err != nil { // R922
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := variantenNorm(body); err != nil { // R961: Ausführungen
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -1625,6 +1634,7 @@ func (s *Server) applyListingUpdate(existing *storage.Record, body map[string]an
 		existing.Data["price_min"] = p
 		existing.Data["price_max"] = p
 	}
+	variantenAnwenden(existing.Data) // R961: Preisfelder aus den Ausführungen
 	// Geo-Anreicherung nachziehen: Wenn eine PLZ vorhanden ist, Koordinaten +
 	// Geohash (neu) ableiten. Sonst hätten bearbeitete oder alte Angebote keine
 	// lat/lon und würden in der Umkreis-/Distanzsuche nie auftauchen. Wird bei

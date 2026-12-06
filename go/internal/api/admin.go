@@ -55,6 +55,7 @@ func (s *Server) registerAdminRoutes() {
 		g.POST("/shopspiegel", s.shopSpiegelSpeichern)
 		g.POST("/shopspiegel/abgleich", s.shopSpiegelJetzt)
 		g.POST("/shopspiegel/entfernen", s.shopSpiegelEntfernen)
+		g.POST("/shopspiegel/zusammen", s.shopZusammenJetzt) // R961: Varianten-Angebote/Dubletten zusammenführen
 		g.POST("/hotspot/versand", s.hotspotVersandSetzen)             // R904: Verkauf als versendet markieren
 		g.POST("/hotspot/produktbild", s.produktBildHochladen)         // R909
 		g.POST("/hotspot/produktbild/loeschen", s.produktBildLoeschen) // R909

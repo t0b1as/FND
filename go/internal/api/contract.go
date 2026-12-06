@@ -166,6 +166,7 @@ func (s *Server) escrowCreate(c *gin.Context) {
 		Seller      string   `json:"seller"`
 		AmountFND   any      `json:"amount_fnd"` // Text oder Zahl (R571)
 		Quantity    int      `json:"quantity"`
+		Variant     string   `json:"variant"` // R961: gewählte Ausführung
 		Delivery    string   `json:"delivery"`
 		DeadlineH   uint64   `json:"deadline_height"`
 		ContentHash string   `json:"content_hash"`
@@ -252,6 +253,7 @@ func (s *Server) escrowCreate(c *gin.Context) {
 		qty = 1
 	}
 	shippingFND := 0.0
+	variante := ""
 	// Betrag gegen Stückpreis × Menge prüfen (R569): Sonst ließen sich mehrere
 	// Stück zum Preis von einem hinterlegen. Toleranz für Rundung im Browser.
 	if req.ListingID != "" && qty > 0 {
@@ -261,7 +263,17 @@ func (s *Server) escrowCreate(c *gin.Context) {
 					shippingFND = sc
 				}
 			}
-			if unit, uok := toFloatOK(rec.Data["price_min"]); uok && unit > 0 {
+			unit, uok := toFloatOK(rec.Data["price_min"])
+			// R961: Bei Angeboten mit Ausführungen zählt der Preis der gewählten.
+			if vp, hat, verr := variantePreis(rec.Data, req.Variant); hat {
+				if verr != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": verr.Error()})
+					return
+				}
+				unit, uok = vp, true
+				variante = strings.Join(strings.Fields(req.Variant), " ")
+			}
+			if uok && unit > 0 {
 				want := unit*float64(qty) + shippingFND
 				got := uToFNDFloat(amount)
 				if got < want-0.005 {
@@ -319,6 +331,7 @@ func (s *Server) escrowCreate(c *gin.Context) {
 		Data: map[string]any{
 			"listing_id": req.ListingID, "quantity": qty,
 			"delivery": delivery, "shipping_fnd": shippingFND,
+			"variant": variante,
 		},
 	})
 	invalidatePurchaseIndex() // neuer Kaufvermerk: Zwischenspeicher verwerfen
@@ -687,6 +700,7 @@ func (s *Server) buildContractData(escrowIDStr string) (*ContractData, error) {
 	}
 
 	// Kaufvermerk (R570): Menge, Übergabeart und Versandkosten je Kauf.
+	kaufVariante := ""
 	if s.store != nil {
 	if rec, err := s.store.Get(storage.RecordPurchase, "purchase-"+strings.ToLower(trimHexPrefix(escrowIDStr))); err == nil && rec != nil {
 		switch d, _ := rec.Data["delivery"].(string); d {
@@ -700,6 +714,7 @@ func (s *Server) buildContractData(escrowIDStr string) (*ContractData, error) {
 		if sc, ok := toFloatOK(rec.Data["shipping_fnd"]); ok {
 			data.ShippingFND = sc
 		}
+		kaufVariante, _ = rec.Data["variant"].(string) // R961
 	}
 	}
 	// Ware aus dem verknüpften Listing nachladen: Der ContentHash verknüpft den
@@ -712,6 +727,9 @@ func (s *Server) buildContractData(escrowIDStr string) (*ContractData, error) {
 			data.Condition = cond
 			data.Category = cat
 		}
+	}
+	if kaufVariante != "" && data.Title != "" { // R961: gekaufte Ausführung
+		data.Title += " – " + kaufVariante
 	}
 
 	return data, nil

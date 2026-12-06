@@ -104,6 +104,7 @@ type mpPosition struct {
 	ListingID string `json:"listing_id"`
 	Anzahl    int    `json:"anzahl"`
 	Versand   bool   `json:"versand"`
+	Variante  string `json:"variante,omitempty"` // R961: gewählte Ausführung
 }
 
 type mpPos struct {
@@ -113,6 +114,7 @@ type mpPos struct {
 	Versand    bool    `json:"versand"`
 	EinzelEUR  float64 `json:"einzel_eur"`
 	VersandEUR float64 `json:"versand_eur"`
+	Variante   string  `json:"variante,omitempty"` // R961
 }
 
 type mpOffeneBestellung struct {
@@ -135,13 +137,18 @@ func (s *Server) mpPositionenPruefen(roh []mpPosition) ([]mpPos, string, error) 
 		return nil, "", fmt.Errorf("Marktplatz nicht bereit")
 	}
 	gesehen := map[string]bool{}
+	jeAngebot := map[string]int{}
+	versandBerechnet := map[string]bool{}
 	var out []mpPos
 	empf := ""
 	for _, p := range roh {
-		if p.ListingID == "" || gesehen[p.ListingID] {
+		// R961: dasselbe Angebot darf in verschiedenen Ausführungen im Korb liegen.
+		p.Variante = strings.Join(strings.Fields(p.Variante), " ")
+		posKey := p.ListingID + "|" + strings.ToLower(p.Variante)
+		if p.ListingID == "" || gesehen[posKey] {
 			return nil, "", fmt.Errorf("Jedes Angebot nur einmal je Zahlung")
 		}
-		gesehen[p.ListingID] = true
+		gesehen[posKey] = true
 		rec, err := s.store.Get(storage.RecordListing, p.ListingID)
 		if err == nil && rec == nil {
 			// Angebot liegt (noch) nicht auf diesem Node – bei den Nachbarn holen.
@@ -164,6 +171,15 @@ func (s *Server) mpPositionenPruefen(roh []mpPosition) ([]mpPos, string, error) 
 			return nil, "", fmt.Errorf("Eine PayPal-Zahlung geht an einen Verkäufer – bitte getrennt bezahlen")
 		}
 		preis, _ := toFloatOK(d["price_min"])
+		if vp, hat, verr := variantePreis(d, p.Variante); hat { // R961
+			if verr != nil {
+				return nil, "", fmt.Errorf("„%s“: %s", kiKuerzen(titel, 60), verr.Error())
+			}
+			preis = vp
+			titel += " – " + p.Variante
+		} else {
+			p.Variante = ""
+		}
 		preis = rund2(preis)
 		if preis <= 0 {
 			return nil, "", fmt.Errorf("„%s“ hat keinen Preis", kiKuerzen(titel, 60))
@@ -173,7 +189,8 @@ func (s *Server) mpPositionenPruefen(roh []mpPosition) ([]mpPos, string, error) 
 			n = 1
 		}
 		qty, sold := s.listingStock(p.ListingID, d)
-		if v, _ := d["sold"].(bool); v || qty-sold < n {
+		jeAngebot[p.ListingID] += n // mehrere Ausführungen teilen sich den Bestand
+		if v, _ := d["sold"].(bool); v || qty-sold < jeAngebot[p.ListingID] {
 			frei := qty - sold
 			if frei < 0 {
 				frei = 0
@@ -187,11 +204,12 @@ func (s *Server) mpPositionenPruefen(roh []mpPosition) ([]mpPos, string, error) 
 			versand = true
 		}
 		vk := 0.0
-		if versand {
+		if versand && !versandBerechnet[p.ListingID] { // R961: je Angebot einmal, auch bei mehreren Ausführungen
 			vk, _ = toFloatOK(d["shipping_cost"])
 			vk = rund2(math.Max(0, vk))
+			versandBerechnet[p.ListingID] = true
 		}
-		out = append(out, mpPos{ListingID: p.ListingID, Titel: titel, Anzahl: n, Versand: versand, EinzelEUR: preis, VersandEUR: vk})
+		out = append(out, mpPos{ListingID: p.ListingID, Titel: titel, Anzahl: n, Versand: versand, EinzelEUR: preis, VersandEUR: vk, Variante: p.Variante})
 	}
 	return out, empf, nil
 }
@@ -367,7 +385,11 @@ func (s *Server) marktplatzPayPalAbschluss(c *gin.Context) {
 	}
 	email := aeroText(payer, "email_address")
 	for _, p := range o.Pos {
-		sum := sha256.Sum256([]byte(zahlung + "|" + p.ListingID))
+		kennung := zahlung + "|" + p.ListingID
+		if p.Variante != "" { // R961: je Ausführung ein eigener Kaufvermerk
+			kennung += "|" + strings.ToLower(p.Variante)
+		}
+		sum := sha256.Sum256([]byte(kennung))
 		tx := "pp" + hex.EncodeToString(sum[:])[:40]
 		lieferung := "pickup"
 		if p.Versand {
@@ -376,7 +398,7 @@ func (s *Server) marktplatzPayPalAbschluss(c *gin.Context) {
 		_ = s.store.Put(&storage.Record{
 			ID: "purchase-" + tx, Type: storage.RecordPurchase, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			Data: map[string]any{"listing_id": p.ListingID, "quantity": p.Anzahl, "delivery": lieferung,
-				"shipping_fnd": p.VersandEUR, "zahlung": "paypal"},
+				"shipping_fnd": p.VersandEUR, "zahlung": "paypal", "variant": p.Variante},
 		})
 		invalidatePurchaseIndex()
 		s.settleListingStock(p.ListingID, p.Anzahl)
