@@ -171,6 +171,7 @@ func NewServer(cfg *config.Config, node p2p.P2PNode, store *storage.Store, analy
 	s.router.GET("/api/v1/admin/external-access", s.getExternalAdmin)
 	s.router.POST("/api/v1/admin/external-access", s.setExternalAdmin)
 	thumbPregenOnce.Do(func() { go s.thumbPregenLoop() })   // Vorschaubilder im Voraus (R631)
+	shopSpiegelOnce.Do(func() { go s.shopSpiegelSchleife() }) // R959: eigenen Webshop im Marktplatz abbilden
 	s.router.GET("/api/v1/nodes/overview", s.nodesOverview) // Übersicht aller Nodes (nur Heimnetz)
 	s.registerNodeInfo()                                    // P2P: "Wie geht es dir?"
 	s.registerWalletRoutes()
@@ -373,6 +374,7 @@ func (s *Server) registerRoutes() {
 	{
 		listings.GET("/attrs", s.listingAttrs)        // Eigenschaften je Kategorie (R652)
 		listings.GET("/categories", s.listCategories) // alle im Netz benutzten Kategorien (R608)
+		listings.GET("/sitemap", s.listingsSitemap)     // R959: für sitemap.xml und die Vorab-Liste
 		listings.GET("", s.listListings)
 		listings.POST("", s.createListing)
 		listings.GET("/:id", s.getListing)
@@ -547,7 +549,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R958"
+const NodeRevision = "R959"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).

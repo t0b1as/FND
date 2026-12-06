@@ -51,6 +51,10 @@ func (s *Server) registerAdminRoutes() {
 		g.GET("/konten", s.adminKonten)                                // R930: Konten auf diesem Node
 		g.POST("/paypal", s.paypalSpeichern)                           // R922
 		g.POST("/paypal/versand", s.paypalVersandSetzen)               // R922
+		g.GET("/shopspiegel", s.shopSpiegelZeigen)                     // R959: eigener Webshop im Marktplatz
+		g.POST("/shopspiegel", s.shopSpiegelSpeichern)
+		g.POST("/shopspiegel/abgleich", s.shopSpiegelJetzt)
+		g.POST("/shopspiegel/entfernen", s.shopSpiegelEntfernen)
 		g.POST("/hotspot/versand", s.hotspotVersandSetzen)             // R904: Verkauf als versendet markieren
 		g.POST("/hotspot/produktbild", s.produktBildHochladen)         // R909
 		g.POST("/hotspot/produktbild/loeschen", s.produktBildLoeschen) // R909

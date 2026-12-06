@@ -2159,6 +2159,100 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
 })();
 </script>
 
+<!-- ── Shop-Spiegel (R959): eigener Webshop im Marktplatz ── -->
+<div class="set-card" id="shopspiegel">
+  <div class="set-head"><h3>Shop-Spiegel</h3></div>
+  <div class="set-body">
+    <p class="set-hint" style="margin:0 0 10px">Bildet einen eigenen Webshop im Marktplatz ab. Der Node liest regelmäßig den Produkt-Feed des Shops (<code>/feed.json</code>) und hält passende Angebote vor – unter <b>deinem</b> Fundus-Konto, bezahlbar mit FND oder PayPal (1 FND = 1 €). Neue Produkte erscheinen, Änderungen an Text, Preis und Bildern werden übernommen, entfernte Produkte verschwinden. Jede Variante wird ein eigenes Angebot.</p>
+    <div class="hs-grid">
+      <label for="ss-feed">Feed-Adresse</label><input id="ss-feed" autocomplete="off" placeholder="https://shop.polymerschmie.de/feed.json">
+      <label for="ss-plz">PLZ (Standort)</label><input id="ss-plz" inputmode="numeric" maxlength="5" placeholder="z. B. 63517">
+      <label for="ss-paypal">PayPal-Empfänger</label><input id="ss-paypal" autocomplete="off" placeholder="leer = Empfänger deines Kontos (Lasche PayPal)">
+      <label for="ss-wallet">FND-Empfangsadresse</label><input id="ss-wallet" autocomplete="off" placeholder="optional, 0x…">
+      <label for="ss-intervall">Abgleich alle … Minuten</label><input id="ss-intervall" type="number" min="15" max="1440" step="5">
+      <label for="ss-unbegrenzt">Stückzahl bei unbegrenztem Bestand</label><input id="ss-unbegrenzt" type="number" min="1" max="999">
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;font-size:13px"><input type="checkbox" id="ss-aktiv"> Automatisch abgleichen</label>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-canonical"> Für Google die Shop-Seite als Original angeben (verhindert doppelte Inhalte)</label>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-abholung"> Auch Selbstabholung anbieten (sonst nur Versand)</label>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-digital"> Digitale Produkte (z. B. STL-Dateien) übernehmen</label>
+    <div class="hs-abschnitt" style="margin-top:16px">Kategorien</div>
+    <p class="set-hint" style="margin:0 0 6px">Eine Zeile je Shop-Kategorie: <code>Shop-Kategorie = Fundus-Kategorie</code>. Feste Kategorien: <span id="ss-kats"></span>. Andere Namen werden als eigene Kategorie übernommen.</p>
+    <textarea id="ss-zuordnung" rows="9" style="width:100%;font-family:monospace;font-size:12px"></textarea>
+    <div style="margin-top:4px"><button type="button" class="btn-sm" id="ss-standard">Vorschlag einsetzen</button></div>
+    <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="btn btn-primary" id="ss-speichern" style="width:auto">Speichern</button>
+      <button type="button" class="btn" id="ss-jetzt" style="width:auto">Jetzt abgleichen</button>
+      <button type="button" class="btn btn-danger" id="ss-entfernen" style="width:auto">Alle Shop-Angebote entfernen</button>
+      <span id="ss-meldung" class="set-hint"></span>
+    </div>
+    <div id="ss-konto" class="set-hint" style="margin-top:8px"></div>
+    <div class="hs-abschnitt" style="margin-top:16px">Letzter Abgleich</div>
+    <div id="ss-lauf" class="set-hint">–</div>
+    <div id="ss-liste" class="set-hint" style="margin-top:8px"></div>
+  </div>
+</div>
+<script>
+(function(){
+  var $ = function(i){ return document.getElementById(i); };
+  var esc = function(t){ return String(t == null ? '' : t).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var standard = '';
+  var zeit = function(s){ return s ? new Date(s * 1000).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–'; };
+  function laden(){
+    fetch('/api/v1/admin/shopspiegel', { credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw r.status; return r.json(); }).then(function(d){
+      var c = d.config || {}, l = d.lauf || {};
+      standard = d.standard_zuordnung || '';
+      $('ss-kats').textContent = (d.kategorien || []).join(', ');
+      if (!$('ss-feed').dataset.geladen) {
+        $('ss-feed').value = c.feed_url || ''; $('ss-plz').value = c.plz || ''; $('ss-paypal').value = c.paypal || '';
+        $('ss-wallet').value = c.wallet || ''; $('ss-intervall').value = c.intervall_min || 60; $('ss-unbegrenzt').value = c.unbegrenzt || 10;
+        $('ss-aktiv').checked = !!c.aktiv; $('ss-canonical').checked = c.canonical !== false; $('ss-abholung').checked = !!c.abholung; $('ss-digital').checked = !!c.digital;
+        $('ss-zuordnung').value = c.zuordnung || standard;
+        $('ss-feed').dataset.geladen = '1';
+      }
+      var kt = '';
+      if (!d.angemeldet) kt = '⚠ Nicht angemeldet – zum Speichern und für neue Angebote mit deinem Fundus-Konto anmelden.';
+      else if (c.konto && c.konto.toLowerCase() !== d.angemeldet.toLowerCase()) kt = '⚠ Der Spiegel gehört einem anderen Konto (' + esc(c.konto.slice(0, 12)) + '…).';
+      else kt = 'Konto: ' + esc(d.angemeldet.slice(0, 12)) + '… – ' + (d.konto_angemeldet ? 'angemeldet, neue Produkte werden sofort angelegt.' : 'nicht auf diesem Node aktiv.');
+      $('ss-konto').innerHTML = kt;
+      if (!l.start) { $('ss-lauf').textContent = 'Noch kein Abgleich.'; }
+      else {
+        $('ss-lauf').innerHTML = (l.laeuft ? '<b>Läuft …</b> seit ' + zeit(l.start) : '<b>' + zeit(l.ende) + '</b>') +
+          (l.fehler ? ' · <span style="color:var(--danger,#e5484d)">✗ ' + esc(l.fehler) + '</span>' :
+            ' · neu ' + (l.neu || 0) + ', geändert ' + (l.geaendert || 0) + ', unverändert ' + (l.unveraendert || 0) + ', gelöscht ' + (l.geloescht || 0) +
+            (l.wartend ? ', <b>wartend ' + l.wartend + '</b>' : '') + (l.uebersprungen ? ', übersprungen ' + l.uebersprungen + ' (digital)' : '')) +
+          ((l.hinweise || []).length ? '<ul style="margin:6px 0 0 18px;padding:0">' + l.hinweise.map(function(h){ return '<li>' + esc(h) + '</li>'; }).join('') + '</ul>' : '');
+      }
+      var a = (d.angebote || []).slice().sort(function(x, y){ return String(x.titel).localeCompare(String(y.titel), 'de'); });
+      $('ss-liste').innerHTML = a.length ? '<details><summary>' + a.length + ' Angebote aus dem Shop</summary><ul style="margin:6px 0 0 18px;padding:0">' +
+        a.map(function(x){ return '<li><a href="/listings/' + encodeURIComponent(x.listing_id) + '">' + esc(x.titel) + '</a></li>'; }).join('') + '</ul></details>' : '';
+      if (l.laeuft) setTimeout(laden, 3000);
+    }).catch(function(e){ $('ss-lauf').textContent = (e === 401 || e === 403) ? 'Nur für den Eigentümer.' : '–'; });
+  }
+  function senden(pfad, daten, ok){
+    $('ss-meldung').textContent = '…';
+    fetch('/api/v1/admin/shopspiegel' + pfad, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(daten || {}) })
+      .then(function(r){ return r.json(); }).then(function(d){
+        if (d.error) { $('ss-meldung').textContent = '✗ ' + d.error; return; }
+        $('ss-meldung').textContent = ok(d); setTimeout(laden, 1500);
+      }).catch(function(){ $('ss-meldung').textContent = '✗ Fehlgeschlagen.'; });
+  }
+  $('ss-standard').onclick = function(){ $('ss-zuordnung').value = standard; };
+  $('ss-speichern').onclick = function(){
+    senden('', { feed_url: $('ss-feed').value.trim(), plz: $('ss-plz').value.trim(), paypal: $('ss-paypal').value.trim(), wallet: $('ss-wallet').value.trim(),
+      intervall_min: parseInt($('ss-intervall').value, 10) || 60, unbegrenzt: parseInt($('ss-unbegrenzt').value, 10) || 10,
+      aktiv: $('ss-aktiv').checked, canonical: $('ss-canonical').checked, abholung: $('ss-abholung').checked, digital: $('ss-digital').checked,
+      zuordnung: $('ss-zuordnung').value }, function(){ return '✓ Gespeichert.'; });
+  };
+  $('ss-jetzt').onclick = function(){ senden('/abgleich', {}, function(d){ return d.laeuft ? 'Läuft bereits …' : '✓ Abgleich gestartet.'; }); };
+  $('ss-entfernen').onclick = function(){
+    if (!confirm('Alle Angebote aus dem Shop-Spiegel löschen und den Spiegel ausschalten?')) return;
+    senden('/entfernen', {}, function(d){ $('ss-aktiv').checked = false; return '✓ ' + d.geloescht + ' Angebote gelöscht.'; });
+  };
+  laden();
+})();
+</script>
+
 <!-- ── Konten (R930): wer sich auf diesem Node angemeldet hat ── -->
 <div class="set-card" id="konten">
   <div class="set-head"><h3>Konten · Anmeldungen</h3></div>
@@ -2304,6 +2398,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     ['standort', 'Standort',    /^\s*standort/i],
     ['hotspot',  'Hotspot',     /^\s*wlan-hotspot/i],
     ['paypal',   'PayPal',      /^\s*paypal/i],
+    ['shop',     'Shop',        /^\s*shop-spiegel/i],
     ['konten',   'Konten',      /^\s*konten/i],
     ['ki',       'KI',          /^\s*ki\b/i],
     ['funk',     'Funk',        /^\s*funk\b/i],

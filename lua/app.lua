@@ -41,6 +41,12 @@ local routes = {
           dofile("/opt/fundus/lua/pages/tos_accept.lua")
       end },
 
+    -- Suchmaschinen (R959)
+    { method = "GET",  pattern = "^/sitemap%.xml$",
+      handler = function() require("pages.seo").sitemap() end },
+    { method = "GET",  pattern = "^/robots%.txt$",
+      handler = function() require("pages.seo").robots() end },
+
     -- Startseite
     { method = "GET",  pattern = "^/$",
       handler = require "pages.home" },

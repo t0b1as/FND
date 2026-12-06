@@ -115,6 +115,9 @@ return function()
         {"Werkzeug",   t("listing.category.tools")},
         {"Haushalt",   t("listing.category.household")},
         {"Sport",      t("listing.category.sports")},
+        {"Ersatzteile", t("listing.category.spare_parts")},
+        {"Zubehör",    t("listing.category.accessories")},
+        {"3D-Druck",   t("listing.category.printing3d")},
         {"Sonstiges",  t("listing.category.other")},
     }
 

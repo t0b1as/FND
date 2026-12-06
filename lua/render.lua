@@ -216,6 +216,7 @@ local function kurztext(t, max)
     return t
 end
 _M.kurztext = kurztext
+_M.absolut = absolut -- R959
 
 local function vorschau_html()
     local v = _vorschau or {}
@@ -229,6 +230,13 @@ local function vorschau_html()
         if p:match("^fbclid=") or p:match("^utm_") or p:match("^gclid=") or p:match("^igshid=") then return "" end
     end):gsub("&&+", "&"):gsub("^&", ""):gsub("&$", "")
     local url = absolut((ngx.var.uri or "/") .. ((args and args ~= "") and ("?" .. args) or ""))
+    -- R959: Ein Angebot, das einen Webshop abbildet, kann auf die Shop-Seite
+    -- als Original verweisen (rel=canonical) – sonst werten Suchmaschinen die
+    -- doppelte Seite ab.
+    local kanonisch = url
+    if type(v.canonical) == "string" and v.canonical:match("^https://[%w%.%-]+[:/]?") then
+        kanonisch = v.canonical
+    end
     local h = {
         '<meta name="description" content="' .. e(text) .. '">',
         '<meta property="og:site_name" content="FUNDUS">',
@@ -239,8 +247,18 @@ local function vorschau_html()
         '<meta property="og:image" content="' .. e(bild) .. '">',
         '<meta property="og:locale" content="de_DE">',
         '<meta name="twitter:card" content="' .. (v.bild and "summary_large_image" or "summary") .. '">',
-        '<link rel="canonical" href="' .. e(url) .. '">',
+        '<link rel="canonical" href="' .. e(kanonisch) .. '">',
     }
+    -- R959: strukturierte Daten (schema.org, JSON-LD) für Suchmaschinen.
+    if type(v.jsonld) == "table" then
+        local j = cjson.encode(v.jsonld)
+        if j then
+            table.insert(h, '<script type="application/ld+json">' .. j:gsub("</", "<\\/") .. '</script>')
+        end
+    end
+    if v.noindex then
+        table.insert(h, '<meta name="robots" content="noindex">')
+    end
     if v.preis then
         table.insert(h, '<meta property="product:price:amount" content="' .. e(v.preis) .. '">')
         table.insert(h, '<meta property="product:price:currency" content="EUR">')
@@ -305,6 +323,13 @@ function _M.header(title_key, active)
             end
             return ngx.redirect("/tos?back=" .. ngx.escape_uri(back), 302)
         end
+    end
+
+    -- R959: Seitentitel aus der Vorschau (z.B. der Angebotstitel). Vorher hieß
+    -- jede Seite nur „FUNDUS“ – für Suchmaschinen sahen alle Angebote gleich aus.
+    local seitentitel = t("nav.brand")
+    if _vorschau and type(_vorschau.titel) == "string" and _vorschau.titel ~= "" then
+        seitentitel = _M.html_escape(_vorschau.titel) .. " – " .. t("nav.brand")
     end
 
     ngx.print(string.format([[
@@ -426,7 +451,7 @@ function _M.header(title_key, active)
 <main id="inhalt" tabindex="-1">
 ]],
         lang,
-        t("nav.brand"),
+        seitentitel,
         (active == "" and "home" or ""),
         -- Drawer: active classes for each link
         active == "listings"     and "active" or "",

@@ -61,7 +61,7 @@ return {
     keywords      = "",
     condition = { new="", good="", acceptable="", broken="" },
     category  = { electronics="", furniture="", clothing="", vehicle="",
-                  tools="", household="", sports="", other="" },
+                  tools="", household="", sports="", spare_parts="", accessories="", printing3d="", other="" },
   },
   upload = {
     title             = "",

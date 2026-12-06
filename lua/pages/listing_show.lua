@@ -15,9 +15,34 @@ return function(captures)
         if type(d.condition) == "string" and d.condition ~= "" then table.insert(teile, d.condition:sub(1,1):upper() .. d.condition:sub(2)) end
         local text = render.kurztext(d.description or d.listing_text or "", 220)
         if #teile > 0 then text = table.concat(teile, " · ") .. (text ~= "" and (" – " .. text) or "") end
+        -- R959: strukturierte Produktdaten (schema.org) und – bei Angeboten aus
+        -- dem Shop-Spiegel – die Shop-Seite als Original.
+        local shopUrl = (type(d.shop_url) == "string" and d.shop_url:match("^https?://")) and d.shop_url or nil
+        local jsonld = nil
+        if preis > 0 then
+            local qty = tonumber(d.quantity)
+            local ausverkauft = (d.sold == true) or (qty ~= nil and qty - (tonumber(d.sold_count) or 0) <= 0)
+            jsonld = {
+                ["@context"] = "https://schema.org", ["@type"] = "Product",
+                name = tostring(d.title or "Angebot"),
+                description = render.kurztext(d.description or d.listing_text or d.title or "", 4000),
+                image = { render.absolut("/api/v1/listings/" .. ngx.escape_uri(id) .. "/thumb") },
+                sku = tostring(id),
+                offers = {
+                    ["@type"] = "Offer", price = string.format("%.2f", preis), priceCurrency = "EUR",
+                    availability = ausverkauft and "https://schema.org/OutOfStock" or "https://schema.org/InStock",
+                    itemCondition = (tostring(d.condition or ""):lower() == "neuwertig") and "https://schema.org/NewCondition" or "https://schema.org/UsedCondition",
+                    url = render.absolut("/listings/" .. ngx.escape_uri(id)),
+                },
+            }
+            if type(d.category) == "string" and d.category ~= "" then jsonld.category = d.category end
+            if type(d.shop_name) == "string" and d.shop_name ~= "" then jsonld.brand = { ["@type"] = "Brand", name = d.shop_name } end
+        end
         render.vorschau({ titel = tostring(d.title or "Angebot"), text = text, typ = "product",
             bild = "/api/v1/listings/" .. ngx.escape_uri(id) .. "/thumb",
-            preis = preis > 0 and string.format("%.2f", preis) or nil })
+            preis = preis > 0 and string.format("%.2f", preis) or nil,
+            jsonld = jsonld,
+            canonical = (d.shop_canonical == true) and shopUrl or nil })
     end
     local t = render.header("listing.detail_title", "listings")
 
@@ -74,6 +99,12 @@ return function(captures)
         household    = t("listing.category.household"),
         sport        = t("listing.category.sports"),
         sports       = t("listing.category.sports"),
+        ersatzteile  = t("listing.category.spare_parts"),
+        ["spare parts"] = t("listing.category.spare_parts"),
+        ["zubehör"]  = t("listing.category.accessories"),
+        accessories  = t("listing.category.accessories"),
+        ["3d-druck"] = t("listing.category.printing3d"),
+        ["3d printing"] = t("listing.category.printing3d"),
         sonstiges    = t("listing.category.other"),
         other        = t("listing.category.other"),
     }
@@ -262,8 +293,8 @@ return function(captures)
             local scost = tonumber(record.data and record.data.shipping_cost) or 0
             shipRow = string.format([=[
     <div class="deliv-pick">
-      <label class="deliv-opt"><input type="radio" name="deliv" value="pickup" checked onchange="onDeliveryChange()"> Selbstabholung</label>
-      <label class="deliv-opt"><input type="radio" name="deliv" value="shipping" onchange="onDeliveryChange()"> Versand%s</label>
+      %s
+      <label class="deliv-opt"><input type="radio" name="deliv" value="shipping" %s onchange="onDeliveryChange()"> Versand%s</label>
     </div>
     <div class="ship-address-box" id="ship-box" style="display:none;margin:10px 0">
       <label for="ship-address" style="font-size:13px;font-weight:600;display:block;margin-bottom:4px">Versandadresse</label>
@@ -271,7 +302,11 @@ return function(captures)
                 style="width:100%%;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px;font-size:13px"
                 oninput="onShipAddressChange()"></textarea>
       <div class="ship-check" id="ship-check">Format: Name, Straße Hausnummer, PLZ Ort, Land (optional)</div>
-    </div>]=], (scost > 0 and string.format(" (+%.2f FND)", scost) or ""))
+    </div>]=],
+                -- R959: pickup=false (z.B. Shop-Spiegel) → nur Versand
+                (record.data.pickup == false) and "" or '<label class="deliv-opt"><input type="radio" name="deliv" value="pickup" checked onchange="onDeliveryChange()"> Selbstabholung</label>',
+                (record.data.pickup == false) and "checked" or "",
+                (scost > 0 and string.format(" (+%.2f FND)", scost) or ""))
         end
         -- contact_pub_key für die Messenger-Benachrichtigung ans Frontend geben.
         local cpkJs = (type(cpk) == "string" and cpk ~= "") and cpk or ""
@@ -345,6 +380,16 @@ return function(captures)
             '<button class="btn btn-danger" onclick="deleteListing(\'%s\')">%s</button>' ..
             '<span class="meta" style="font-size:12px;align-self:center">als Betreiber</span>',
             record.id, t("general.edit"), record.id, t("general.delete"))
+    end
+
+    -- R959: Hinweis auf den Webshop, aus dem das Angebot stammt.
+    local shopBox = ""
+    if type(data.shop_url) == "string" and data.shop_url:match("^https?://[%w%.%-]+") then
+        local name = (type(data.shop_name) == "string" and data.shop_name ~= "") and data.shop_name
+            or data.shop_url:match("^https?://([%w%.%-]+)")
+        shopBox = '<div class="shop-hinweis" style="margin:12px 0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px">' ..
+            '🛍 Auch im Webshop von <b>' .. render.html_escape(name) .. '</b> erhältlich: <a href="' ..
+            render.html_escape(data.shop_url) .. '" target="_blank" rel="noopener">zur Produktseite</a></div>'
     end
 
     ngx.print(string.format([[
@@ -1115,7 +1160,7 @@ code           { font-family:monospace; font-size:11px; background:var(--bg); co
         priceStr,
         -- Beschreibung ist bereits server-seitig sanitized (nur sichere Tags),
         -- daher direkt als HTML ausgeben (erlaubt Fett/Kursiv/Listen/Absätze).
-        tostring(data.description or data.listing_text or ""),
+        tostring(data.description or data.listing_text or "") .. shopBox,
         t("listing.col_condition"), condition,
         t("listing.col_id"),        record.id,
         t("listing.keywords"),      keywords,

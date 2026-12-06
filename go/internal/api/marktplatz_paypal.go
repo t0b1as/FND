@@ -181,6 +181,11 @@ func (s *Server) mpPositionenPruefen(roh []mpPosition) ([]mpPos, string, error) 
 			return nil, "", fmt.Errorf("„%s“: nur noch %d verfügbar", kiKuerzen(titel, 60), frei)
 		}
 		versand := p.Versand && fmt.Sprint(d["delivery"]) == "shipping"
+		// R959: Angebote ohne Selbstabholung (z.B. aus dem Shop-Spiegel)
+		// werden immer versendet – auch wenn der Browser etwas anderes schickt.
+		if ab, ok := d["pickup"].(bool); ok && !ab && fmt.Sprint(d["delivery"]) == "shipping" {
+			versand = true
+		}
 		vk := 0.0
 		if versand {
 			vk, _ = toFloatOK(d["shipping_cost"])

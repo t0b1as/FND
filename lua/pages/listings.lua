@@ -6,6 +6,26 @@ return function()
     render.vorschau({ titel = "Marktplatz", text = "Angebote aus der Nachbarschaft – direkt vom Anbieter, bezahlt mit FND oder PayPal (1 FND = 1 €)." })
     local t = render.header("listing.title_page", "listings")
 
+    -- R959: Vorab-Liste für Suchmaschinen und Browser ohne JavaScript. Die
+    -- Netzsuche unten ersetzt sie, sobald sie läuft – ohne sie stünde im HTML
+    -- kein einziger Link auf ein Angebot, und Google fände keins.
+    local vorab = ""
+    local sm = render.api_get("/v1/listings/sitemap?limit=60")
+    if sm and type(sm.angebote) == "table" and #sm.angebote > 0 then
+        local z = {}
+        for _, a in ipairs(sm.angebote) do
+            local preis = tonumber(a.price) or 0
+            z[#z + 1] = '<li><a href="/listings/' .. ngx.escape_uri(tostring(a.id or "")) .. '">' ..
+                render.html_escape(tostring(a.title or "")) .. '</a>' ..
+                (preis > 0 and (' <span class="meta">' .. (string.format("%.2f", preis):gsub("%.", ",")) .. ' €</span>') or "") ..
+                ((a.category and a.category ~= "") and (' <span class="meta">· ' .. render.html_escape(tostring(a.category)) .. '</span>') or "") ..
+                '</li>'
+        end
+        vorab = '<ul class="vorab-liste" style="list-style:none;padding:0;margin:0;line-height:1.9">' .. table.concat(z) .. '</ul>'
+    end
+    -- string.format folgt: Prozentzeichen verdoppeln.
+    vorab = vorab:gsub("%%", "%%%%")
+
     ngx.print('<div class="top-bar"><a href="/listings/new" class="btn">' .. t("listing.new") .. '</a><div id="filter-mount"></div></div>')
     -- R657: EIGENER Behälter außerhalb der Filterleiste. Die wird bei jedem
     -- Zeichnen der Ergebnisse komplett neu gebaut – ein Behälter darin wäre
@@ -19,11 +39,11 @@ return function()
   <input type="text" id="s-q">
   <input type="text" id="s-plz">
   <select id="s-radius"><option value="">%s</option><option value="10">10 km</option><option value="25">25 km</option><option value="50">50 km</option><option value="100">100 km</option></select>
-  <select id="s-category"><option value="">%s</option><option value="möbel">%s</option><option value="elektronik">%s</option><option value="kleidung">%s</option><option value="fahrzeug">%s</option><option value="werkzeug">%s</option><option value="sonstiges">%s</option></select>
+  <select id="s-category"><option value="">%s</option><option value="möbel">%s</option><option value="elektronik">%s</option><option value="kleidung">%s</option><option value="fahrzeug">%s</option><option value="werkzeug">%s</option><option value="haushalt">Haushalt</option><option value="sport">Sport</option><option value="ersatzteile">Ersatzteile</option><option value="zubehör">Zubehör</option><option value="3d-druck">3D-Druck</option><option value="sonstiges">%s</option></select>
   <select id="s-sort"><option value="newest">%s</option><option value="distance">%s</option><option value="price">%s</option></select>
   <input type="checkbox" id="s-wait-complete">
 </div>
-<div id="results"></div>
+<div id="results">]] .. vorab .. [[</div>
 <script>
 const SRCHT = { wait_collecting: "%s", col_title: "%s", col_price: "%s", col_condition: "%s", col_category: "%s", col_distance: "%s" };
 
