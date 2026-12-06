@@ -2159,35 +2159,38 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
 })();
 </script>
 
-<!-- ── Shop-Spiegel (R959): eigener Webshop im Marktplatz ── -->
+<!-- ── Shop-Import (R959): Produkte eines Webshops als Angebote ── -->
 <div class="set-card" id="shopspiegel">
-  <div class="set-head"><h3>Shop-Spiegel</h3></div>
+  <div class="set-head"><h3>Shop-Import</h3></div>
   <div class="set-body">
-    <p class="set-hint" style="margin:0 0 10px">Bildet einen eigenen Webshop im Marktplatz ab. Der Node liest regelmäßig den Produkt-Feed des Shops (<code>/feed.json</code>) und hält passende Angebote vor – unter <b>deinem</b> Fundus-Konto, bezahlbar mit FND oder PayPal (1 FND = 1 €). Neue Produkte erscheinen, Änderungen an Text, Preis und Bildern werden übernommen, entfernte Produkte verschwinden. Jede Variante wird ein eigenes Angebot.</p>
+    <p class="set-hint" style="margin:0 0 10px">Übernimmt die Produkte eines Webshops als Marktplatz-Angebote – unter <b>deinem</b> Fundus-Konto, bezahlbar mit FND oder PayPal (1 FND = 1 €). <b>Squarespace:</b> Adresse der Shop-Seite eintragen (z. B. <code>https://www.polymerschmie.de/shop</code>) und einmal importieren, solange die Seite noch online ist – Texte, Bilder, Preise und Varianten werden übernommen, danach sind es normale Angebote. Ein erneuter Import ergänzt nur und löscht nichts. Jede Variante wird ein eigenes Angebot. Alternativ ein eigener Produkt-Feed (<code>/feed.json</code>).</p>
     <div class="hs-grid">
-      <label for="ss-feed">Feed-Adresse</label><input id="ss-feed" autocomplete="off" placeholder="https://shop.polymerschmie.de/feed.json">
+      <label for="ss-feed">Shop-Adresse</label><input id="ss-feed" autocomplete="off" placeholder="https://www.polymerschmie.de/shop">
       <label for="ss-plz">PLZ (Standort)</label><input id="ss-plz" inputmode="numeric" maxlength="5" placeholder="z. B. 63517">
       <label for="ss-paypal">PayPal-Empfänger</label><input id="ss-paypal" autocomplete="off" placeholder="leer = Empfänger deines Kontos (Lasche PayPal)">
       <label for="ss-wallet">FND-Empfangsadresse</label><input id="ss-wallet" autocomplete="off" placeholder="optional, 0x…">
-      <label for="ss-intervall">Abgleich alle … Minuten</label><input id="ss-intervall" type="number" min="15" max="1440" step="5">
+      <label for="ss-versand">Versandkosten (€)</label><input id="ss-versand" inputmode="decimal" placeholder="4,90 – gilt, wenn die Quelle keine nennt">
       <label for="ss-unbegrenzt">Stückzahl bei unbegrenztem Bestand</label><input id="ss-unbegrenzt" type="number" min="1" max="999">
     </div>
-    <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;font-size:13px"><input type="checkbox" id="ss-aktiv"> Automatisch abgleichen</label>
-    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-canonical"> Für Google die Shop-Seite als Original angeben (verhindert doppelte Inhalte)</label>
     <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-abholung"> Auch Selbstabholung anbieten (sonst nur Versand)</label>
     <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-digital"> Digitale Produkte (z. B. STL-Dateien) übernehmen</label>
+    <details style="margin-top:10px"><summary class="set-hint" style="cursor:pointer">Laufender Abgleich (nur für einen eigenen Feed)</summary>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;font-size:13px"><input type="checkbox" id="ss-aktiv"> Automatisch abgleichen – Änderungen übernehmen, entfernte Produkte löschen</label>
+      <div class="hs-grid" style="margin-top:6px"><label for="ss-intervall">Abgleich alle … Minuten</label><input id="ss-intervall" type="number" min="15" max="1440" step="5"></div>
+      <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-canonical"> Für Google die Shop-Seite als Original angeben</label>
+    </details>
     <div class="hs-abschnitt" style="margin-top:16px">Kategorien</div>
     <p class="set-hint" style="margin:0 0 6px">Eine Zeile je Shop-Kategorie: <code>Shop-Kategorie = Fundus-Kategorie</code>. Feste Kategorien: <span id="ss-kats"></span>. Andere Namen werden als eigene Kategorie übernommen.</p>
     <textarea id="ss-zuordnung" rows="9" style="width:100%;font-family:monospace;font-size:12px"></textarea>
     <div style="margin-top:4px"><button type="button" class="btn-sm" id="ss-standard">Vorschlag einsetzen</button></div>
     <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn btn-primary" id="ss-speichern" style="width:auto">Speichern</button>
-      <button type="button" class="btn" id="ss-jetzt" style="width:auto">Jetzt abgleichen</button>
-      <button type="button" class="btn btn-danger" id="ss-entfernen" style="width:auto">Alle Shop-Angebote entfernen</button>
+      <button type="button" class="btn" id="ss-jetzt" style="width:auto">Jetzt importieren</button>
+      <button type="button" class="btn btn-danger" id="ss-entfernen" style="width:auto">Alle importierten Angebote löschen</button>
       <span id="ss-meldung" class="set-hint"></span>
     </div>
     <div id="ss-konto" class="set-hint" style="margin-top:8px"></div>
-    <div class="hs-abschnitt" style="margin-top:16px">Letzter Abgleich</div>
+    <div class="hs-abschnitt" style="margin-top:16px">Letzter Lauf</div>
     <div id="ss-lauf" class="set-hint">–</div>
     <div id="ss-liste" class="set-hint" style="margin-top:8px"></div>
   </div>
@@ -2205,8 +2208,8 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       $('ss-kats').textContent = (d.kategorien || []).join(', ');
       if (!$('ss-feed').dataset.geladen) {
         $('ss-feed').value = c.feed_url || ''; $('ss-plz').value = c.plz || ''; $('ss-paypal').value = c.paypal || '';
-        $('ss-wallet').value = c.wallet || ''; $('ss-intervall').value = c.intervall_min || 60; $('ss-unbegrenzt').value = c.unbegrenzt || 10;
-        $('ss-aktiv').checked = !!c.aktiv; $('ss-canonical').checked = c.canonical !== false; $('ss-abholung').checked = !!c.abholung; $('ss-digital').checked = !!c.digital;
+        $('ss-wallet').value = c.wallet || ''; $('ss-intervall').value = c.intervall_min || 60; $('ss-versand').value = String(c.versand != null ? c.versand.toFixed(2) : '4.90').replace('.', ','); $('ss-unbegrenzt').value = c.unbegrenzt || 10;
+        $('ss-aktiv').checked = !!c.aktiv; $('ss-canonical').checked = !!c.canonical; $('ss-abholung').checked = !!c.abholung; $('ss-digital').checked = !!c.digital;
         $('ss-zuordnung').value = c.zuordnung || standard;
         $('ss-feed').dataset.geladen = '1';
       }
@@ -2238,15 +2241,25 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       }).catch(function(){ $('ss-meldung').textContent = '✗ Fehlgeschlagen.'; });
   }
   $('ss-standard').onclick = function(){ $('ss-zuordnung').value = standard; };
-  $('ss-speichern').onclick = function(){
-    senden('', { feed_url: $('ss-feed').value.trim(), plz: $('ss-plz').value.trim(), paypal: $('ss-paypal').value.trim(), wallet: $('ss-wallet').value.trim(),
-      intervall_min: parseInt($('ss-intervall').value, 10) || 60, unbegrenzt: parseInt($('ss-unbegrenzt').value, 10) || 10,
+  function speichernDaten(){
+    return { feed_url: $('ss-feed').value.trim(), plz: $('ss-plz').value.trim(), paypal: $('ss-paypal').value.trim(), wallet: $('ss-wallet').value.trim(),
+      intervall_min: parseInt($('ss-intervall').value, 10) || 60, versand: parseFloat(($('ss-versand').value || '0').replace(',', '.')) || 0,
+      unbegrenzt: parseInt($('ss-unbegrenzt').value, 10) || 10,
       aktiv: $('ss-aktiv').checked, canonical: $('ss-canonical').checked, abholung: $('ss-abholung').checked, digital: $('ss-digital').checked,
-      zuordnung: $('ss-zuordnung').value }, function(){ return '✓ Gespeichert.'; });
+      zuordnung: $('ss-zuordnung').value };
+  }
+  $('ss-speichern').onclick = function(){ senden('', speichernDaten(), function(){ return '✓ Gespeichert.'; }); };
+  // Importieren speichert vorher, damit die eingetragene Adresse gilt.
+  $('ss-jetzt').onclick = function(){
+    $('ss-meldung').textContent = 'Speichere …';
+    fetch('/api/v1/admin/shopspiegel', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(speichernDaten()) })
+      .then(function(r){ return r.json(); }).then(function(d){
+        if (d.error) { $('ss-meldung').textContent = '✗ ' + d.error; return; }
+        senden('/abgleich', {}, function(x){ return x.laeuft ? 'Läuft bereits …' : '✓ Import gestartet – das Laden der Bilder dauert ein paar Minuten.'; });
+      }).catch(function(){ $('ss-meldung').textContent = '✗ Fehlgeschlagen.'; });
   };
-  $('ss-jetzt').onclick = function(){ senden('/abgleich', {}, function(d){ return d.laeuft ? 'Läuft bereits …' : '✓ Abgleich gestartet.'; }); };
   $('ss-entfernen').onclick = function(){
-    if (!confirm('Alle Angebote aus dem Shop-Spiegel löschen und den Spiegel ausschalten?')) return;
+    if (!confirm('Alle aus dem Shop importierten Angebote endgültig löschen?')) return;
     senden('/entfernen', {}, function(d){ $('ss-aktiv').checked = false; return '✓ ' + d.geloescht + ' Angebote gelöscht.'; });
   };
   laden();
@@ -2398,7 +2411,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     ['standort', 'Standort',    /^\s*standort/i],
     ['hotspot',  'Hotspot',     /^\s*wlan-hotspot/i],
     ['paypal',   'PayPal',      /^\s*paypal/i],
-    ['shop',     'Shop',        /^\s*shop-spiegel/i],
+    ['shop',     'Shop',        /^\s*shop-import/i],
     ['konten',   'Konten',      /^\s*konten/i],
     ['ki',       'KI',          /^\s*ki\b/i],
     ['funk',     'Funk',        /^\s*funk\b/i],

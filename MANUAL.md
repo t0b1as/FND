@@ -52,7 +52,7 @@ Mehrere Pis auf einmal: `deploy-all-pis.ps1`. Für 32-Bit-Pi-OS `-Arch arm` anh�
 | Bereich | Was es kann |
 |---|---|
 | 🛒 **Marktplatz** | Anzeigen mit Bildern und Videos einstellen; Suche über alle Nodes mit Filter nach Text, Kategorie, Zustand, Preis und Umkreis. Kauf über **Escrow**: das Geld liegt sicher, bis die Ware bestätigt ist. |
-| 🛍 **Shop-Spiegel** | Einen eigenen Webshop im Marktplatz abbilden (Einstellungen → Shop): Der Node liest den Produkt-Feed des Shops (`/feed.json`), legt je Produkt bzw. Variante ein Angebot unter deinem Konto an und hält Texte, Preise, Bilder und Bestand aktuell. Bezahlt wird mit FND oder PayPal direkt an dich. |
+| 🛍 **Shop-Import** | Produkte eines Webshops als Angebote übernehmen (Einstellungen → Shop): aus einem Squarespace-Shop einmalig zum Umzug – mit Texten, Bildern, Preisen und Varianten – oder laufend aus einem eigenen Produkt-Feed (`/feed.json`). Die Angebote laufen unter deinem Konto, bezahlt wird mit FND oder PayPal direkt an dich. |
 | 📈 **Orderbuch & Swap** | FND gegen SOL handeln. Orders werden im Netz verteilt, der Tausch läuft **atomar** über beide Blockchains (HTLC) – manuell per Klick oder automatisch per Matching. Eigene Orders und laufende Swaps überstehen Neustarts. |
 | 💬 **Messenger** | Ende-zu-Ende-verschlüsselte Nachrichten, Bilder und Dateien, Offline-Zustellung per Mailbox, **Audio- und Videoanrufe** (WebRTC). |
 | 💗 **Fundus Love** | Partnerbörse mit Profil, Galerie, Hobbys und Werten, automatischem **Matching** und Suche nach Alter, Umkreis und Interessen. Kontakt direkt über den Messenger. |

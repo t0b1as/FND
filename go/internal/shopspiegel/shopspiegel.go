@@ -39,6 +39,7 @@ type Feed struct {
 // Produkt ist ein Artikel des Shops.
 type Produkt struct {
 	ID           int        `json:"id"`
+	Key          string     `json:"key,omitempty"` // statt ID (z.B. Squarespace-urlId)
 	Slug         string     `json:"slug"`
 	URL          string     `json:"url"`
 	Title        string     `json:"title"`
@@ -272,7 +273,11 @@ func Aufbereiten(f *Feed, o Optionen) ([]Eintrag, []string) {
 	gesehen := map[string]bool{}
 	for _, p := range f.Products {
 		titel := strings.TrimSpace(p.Title)
-		if titel == "" || p.ID == 0 {
+		schl := strings.TrimSpace(p.Key)
+		if schl == "" && p.ID != 0 {
+			schl = strconv.Itoa(p.ID)
+		}
+		if titel == "" || schl == "" {
 			hinweise = append(hinweise, fmt.Sprintf("Produkt ohne Titel/ID übersprungen (%s)", p.Slug))
 			continue
 		}
@@ -301,7 +306,7 @@ func Aufbereiten(f *Feed, o Optionen) ([]Eintrag, []string) {
 		text := TextZuHTML(p.Description)
 		if len(p.Variants) == 0 {
 			e := basis
-			e.Schluessel = strconv.Itoa(p.ID)
+			e.Schluessel = schl
 			e.Titel = kuerzen(titel, 120)
 			e.Beschreibung = text
 			e.Preis = grund
@@ -326,7 +331,7 @@ func Aufbereiten(f *Feed, o Optionen) ([]Eintrag, []string) {
 				}
 			}
 			e := basis
-			e.Schluessel = strconv.Itoa(p.ID) + ":" + name
+			e.Schluessel = schl + ":" + name
 			if gesehen[e.Schluessel] {
 				continue
 			}

@@ -1,9 +1,16 @@
 package api
 
-// Shop-Spiegel (R959): Ein eigener Webshop erscheint im Marktplatz.
+// Shop-Import (R959): Produkte eines Webshops werden Marktplatz-Angebote.
 //
-// Der Shop stellt seine Produkte unter /feed.json bereit (polymerschmiede-
-// shop, Flask). Dieser Node liest den Feed regelmäßig und hält dazu passende
+// Quellen:
+//   - ein Squarespace-Shop (Adresse der Shop-Seite, z.B. https://www.
+//     polymerschmie.de/shop) – EINMALIGER Import, gedacht zum Umzug: Produkte,
+//     Varianten, Bilder und Texte werden übernommen, danach sind es normale
+//     Fundus-Angebote. Ein erneuter Import ergänzt nur und löscht nie.
+//   - ein Produkt-Feed (/feed.json, polymerschmiede-shop) – optional auch
+//     laufend als Spiegel („Automatisch abgleichen“).
+//
+// Der Node liest die Quelle und hält dazu passende
 // Angebote vor – angelegt unter dem Fundus-Konto des Betreibers, damit Käufer
 // mit FND (Escrow) oder PayPal direkt an ihn zahlen können:
 //
@@ -58,18 +65,19 @@ import (
 )
 
 type shopSpiegelConfig struct {
-	Aktiv        bool   `json:"aktiv"`
-	FeedURL      string `json:"feed_url"`
-	Konto        string `json:"konto"` // Fundus-ID, unter der die Angebote erscheinen
-	PLZ          string `json:"plz"`
-	Zuordnung    string `json:"zuordnung"`     // "Shop-Kategorie = Fundus-Kategorie" je Zeile
-	IntervallMin int    `json:"intervall_min"` // Abstand der automatischen Abgleiche
-	Wallet       string `json:"wallet"`        // FND-Empfangsadresse (optional)
-	PayPal       string `json:"paypal"`        // leer = Empfänger des Kontos (R923)
-	Canonical    bool   `json:"canonical"`     // Google: Shop-Seite ist das Original
-	Unbegrenzt   int    `json:"unbegrenzt"`    // Stückzahl bei unbegrenztem Shop-Bestand
-	Digital      bool   `json:"digital"`       // digitale Produkte übernehmen
-	Abholung     bool   `json:"abholung"`      // auch Selbstabholung anbieten (sonst nur Versand)
+	Aktiv        bool    `json:"aktiv"`
+	FeedURL      string  `json:"feed_url"`
+	Konto        string  `json:"konto"` // Fundus-ID, unter der die Angebote erscheinen
+	PLZ          string  `json:"plz"`
+	Zuordnung    string  `json:"zuordnung"`     // "Shop-Kategorie = Fundus-Kategorie" je Zeile
+	IntervallMin int     `json:"intervall_min"` // Abstand der automatischen Abgleiche
+	Wallet       string  `json:"wallet"`        // FND-Empfangsadresse (optional)
+	PayPal       string  `json:"paypal"`        // leer = Empfänger des Kontos (R923)
+	Canonical    bool    `json:"canonical"`     // Google: Shop-Seite ist das Original
+	Unbegrenzt   int     `json:"unbegrenzt"`    // Stückzahl bei unbegrenztem Shop-Bestand
+	Digital      bool    `json:"digital"`       // digitale Produkte übernehmen
+	Abholung     bool    `json:"abholung"`      // auch Selbstabholung anbieten (sonst nur Versand)
+	Versand      float64 `json:"versand"`       // Versandkosten, wenn die Quelle keine nennt (Squarespace)
 }
 
 type shopSpiegelEintrag struct {
@@ -115,8 +123,8 @@ func (s *Server) shopSpiegelPfad() string { return filepath.Join(s.cfg.DataDir, 
 func (s *Server) shopSpiegelLesen() *shopSpiegelDatei {
 	d := &shopSpiegelDatei{Eintraege: map[string]*shopSpiegelEintrag{}}
 	d.Config.IntervallMin = 60
-	d.Config.Canonical = true
 	d.Config.Unbegrenzt = 10
+	d.Config.Versand = 4.90
 	d.Config.Zuordnung = shopspiegel.StandardZuordnung
 	if b, err := os.ReadFile(s.shopSpiegelPfad()); err == nil {
 		_ = json.Unmarshal(b, d)
@@ -183,7 +191,7 @@ func (s *Server) shopSpiegelSpeichern(c *gin.Context) {
 	if req.FeedURL != "" {
 		u, err := url.Parse(req.FeedURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Feed-Adresse wie https://shop.example.de/feed.json"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Adresse wie https://www.example.de/shop (Squarespace) oder https://shop.example.de/feed.json"})
 			return
 		}
 	} else if req.Aktiv {
@@ -215,6 +223,10 @@ func (s *Server) shopSpiegelSpeichern(c *gin.Context) {
 	}
 	if req.IntervallMin < 15 {
 		req.IntervallMin = 15
+	}
+	if req.Versand < 0 || req.Versand > 500 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Versandkosten 0 bis 500 €"})
+		return
 	}
 	if req.IntervallMin > 24*60 {
 		req.IntervallMin = 24 * 60
@@ -314,7 +326,8 @@ func (s *Server) shopSpiegelSchleife() {
 		shopSpiegelMu.Unlock()
 		if d.Config.FeedURL != "" {
 			faellig := time.Unix(d.Lauf.Ende, 0).Add(time.Duration(d.Config.IntervallMin) * time.Minute)
-			if sofort || (d.Config.Aktiv && (d.Lauf.Ende == 0 || time.Now().After(faellig) || d.Lauf.Wartend > 0)) {
+			if sofort || (d.Config.Aktiv && (d.Lauf.Ende == 0 || time.Now().After(faellig))) ||
+				(d.Lauf.Wartend > 0 && s.shopSpiegelIdentitaet(d.Config.Konto) != nil) {
 				s.shopSpiegelAbgleich()
 			}
 		}
@@ -421,19 +434,17 @@ func (s *Server) shopSpiegelAbgleich() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	roh, _, err := shopSpiegelHolen(ctx, cfg.FeedURL, 8<<20)
+	feed, sq, err := s.shopQuelleLesen(ctx, cfg.FeedURL, &lauf)
 	if err != nil {
-		fehler("Feed nicht abrufbar: " + err.Error())
+		fehler("Quelle nicht lesbar: " + err.Error())
 		return
 	}
-	feed, err := shopspiegel.Lesen(roh)
-	if err != nil {
-		fehler(err.Error())
-		return
+	if len(feed.Shipping) == 0 {
+		feed.Shipping = map[string]string{"DE": fmt.Sprintf("%.2f", cfg.Versand)}
 	}
 	zuordnung, _ := shopspiegel.Zuordnung(cfg.Zuordnung)
 	liste, hinweise := shopspiegel.Aufbereiten(feed, shopspiegel.Optionen{Zuordnung: zuordnung})
-	lauf.Hinweise = hinweise
+	lauf.Hinweise = append(lauf.Hinweise, hinweise...)
 	if len(liste) == 0 && len(eintraege) > 0 {
 		// Schutz: Ein leerer Feed (Shop falsch eingestellt, Datenbank weg)
 		// soll nicht alle Angebote löschen.
@@ -494,7 +505,8 @@ func (s *Server) shopSpiegelAbgleich() {
 					continue
 				}
 				host := strings.ToLower(u.Hostname())
-				if host != feedHost && host != shopHost {
+				sqBild := sq && (strings.HasSuffix(host, ".squarespace-cdn.com") || strings.HasSuffix(host, ".squarespace.com"))
+				if host != feedHost && host != shopHost && !sqBild {
 					lauf.Hinweise = append(lauf.Hinweise, "Bild von fremder Adresse ausgelassen: "+u.Host)
 					continue
 				}
@@ -509,6 +521,10 @@ func (s *Server) shopSpiegelAbgleich() {
 			hashes = append(hashes, h)
 			vorschau = append(vorschau, st.Vorschau[h])
 		}
+		if sq {
+			// Die alte Shop-Seite verschwindet – kein Verweis dorthin.
+			e.URL = ""
+		}
 		fp := e.Fingerabdruck(cfg.PLZ, cfg.Wallet, paypal, fmt.Sprint(cfg.Canonical, cfg.Abholung), fmt.Sprint(hashes...))
 		bestandGeaendert := st.Bestand != e.Bestand
 		if rec != nil && st.Fingerabdruck == fp && !bestandGeaendert {
@@ -516,21 +532,23 @@ func (s *Server) shopSpiegelAbgleich() {
 			continue
 		}
 		daten := map[string]any{
-			"title":          e.Titel,
-			"description":    sanitizeRichText(e.Beschreibung),
-			"category":       e.Kategorie,
-			"condition":      "neuwertig",
-			"price":          e.Preis,
-			"delivery":       "shipping",
-			"shipping_cost":  e.Versand,
-			"pickup":         cfg.Abholung,
-			"keywords":       anyStrings(e.Stichworte),
-			"images":         vorschau,
-			"image_hashes":   hashes,
-			"shop_url":       e.URL,
-			"shop_name":      feed.Shop,
-			"shop_key":       e.Schluessel,
-			"shop_canonical": cfg.Canonical && strings.HasPrefix(e.URL, "https://"),
+			"title":         e.Titel,
+			"description":   sanitizeRichText(e.Beschreibung),
+			"category":      e.Kategorie,
+			"condition":     "neuwertig",
+			"price":         e.Preis,
+			"delivery":      "shipping",
+			"shipping_cost": e.Versand,
+			"pickup":        cfg.Abholung,
+			"keywords":      anyStrings(e.Stichworte),
+			"images":        vorschau,
+			"image_hashes":  hashes,
+			"shop_key":      e.Schluessel,
+		}
+		if e.URL != "" {
+			daten["shop_url"] = e.URL
+			daten["shop_name"] = feed.Shop
+			daten["shop_canonical"] = cfg.Canonical && strings.HasPrefix(e.URL, "https://")
 		}
 		if e.Streichpreis > e.Preis {
 			daten["compare_price"] = e.Streichpreis
@@ -578,8 +596,12 @@ func (s *Server) shopSpiegelAbgleich() {
 		st.Bestand = e.Bestand
 		eintraege[e.Schluessel] = st
 	}
-	// Was der Shop nicht mehr führt, verschwindet auch hier.
+	// Was der Shop nicht mehr führt, verschwindet auch hier – nur beim
+	// laufenden Spiegel eines eigenen Feeds. Ein Import löscht nie.
 	for k, st := range eintraege {
+		if !cfg.Aktiv || sq {
+			break
+		}
 		if imFeed[k] {
 			continue
 		}
@@ -603,6 +625,102 @@ func (s *Server) shopSpiegelAbgleich() {
 	if len(lauf.Hinweise) > 40 {
 		lauf.Hinweise = append(lauf.Hinweise[:40], fmt.Sprintf("… und %d weitere", len(lauf.Hinweise)-40))
 	}
+}
+
+// shopQuelleLesen: Produkt-Feed (/feed.json) oder Squarespace-Shop.
+func (s *Server) shopQuelleLesen(ctx context.Context, adresse string, lauf *shopSpiegelLauf) (*shopspiegel.Feed, bool, error) {
+	u, err := url.Parse(adresse)
+	if err != nil || u.Host == "" {
+		return nil, false, errors.New("ungültige Adresse")
+	}
+	mitJSON := func(x *url.URL) string {
+		y := *x
+		q := y.Query()
+		q.Set("format", "json")
+		y.RawQuery = q.Encode()
+		y.Fragment = ""
+		return y.String()
+	}
+	ersteURL := adresse
+	if !strings.HasSuffix(strings.ToLower(u.Path), ".json") {
+		ersteURL = mitJSON(u)
+	}
+	roh, _, err := shopSpiegelHolen(ctx, ersteURL, 8<<20)
+	if err != nil {
+		return nil, false, err
+	}
+	if !shopspiegel.IstSquarespaceListe(roh) {
+		f, err := shopspiegel.Lesen(roh)
+		return f, false, err
+	}
+	// Squarespace: Liste seitenweise, dann jedes Produkt einzeln.
+	basis := *u
+	basis.RawQuery, basis.Fragment = "", ""
+	if !strings.HasSuffix(basis.Path, "/") {
+		basis.Path += "/"
+	}
+	feed := &shopspiegel.Feed{Shop: strings.TrimPrefix(strings.ToLower(u.Hostname()), "www."),
+		URL: u.Scheme + "://" + u.Host, Currency: "EUR", Products: []shopspiegel.Produkt{}}
+	var pfade []string
+	gesehen := map[string]bool{}
+	for seite := 0; seite < 40; seite++ {
+		pf, naechste, err := shopspiegel.SquarespaceListe(roh)
+		if err != nil {
+			return nil, true, err
+		}
+		for _, p := range pf {
+			if !gesehen[p] {
+				gesehen[p] = true
+				pfade = append(pfade, p)
+			}
+		}
+		if naechste == "" {
+			break
+		}
+		n, err := basis.Parse(naechste)
+		if err != nil {
+			break
+		}
+		if roh, _, err = shopSpiegelHolen(ctx, mitJSON(n), 8<<20); err != nil {
+			lauf.Hinweise = append(lauf.Hinweise, "Weitere Seite der Produktliste nicht abrufbar: "+err.Error())
+			break
+		}
+	}
+	for _, pfad := range pfade {
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		pu, err := basis.Parse(pfad)
+		if err != nil {
+			continue
+		}
+		var prod shopspiegel.Produkt
+		perr := errors.New("nicht abrufbar")
+		if pj, _, err := shopSpiegelHolen(ctx, mitJSON(pu), 4<<20); err == nil {
+			prod, perr = shopspiegel.SquarespaceProdukt(pj, basis.String())
+		}
+		if perr != nil { // Rückfall: normale Produktseite
+			if ph, _, err := shopSpiegelHolen(ctx, pu.String(), 4<<20); err == nil {
+				prod, perr = shopspiegel.SquarespaceHTML(ph, pu.String())
+			}
+		}
+		if perr != nil {
+			lauf.Hinweise = append(lauf.Hinweise, pu.Path+": "+perr.Error())
+			continue
+		}
+		if prod.URL == "" {
+			prod.URL = pu.String()
+		}
+		feed.Products = append(feed.Products, prod)
+		select {
+		case <-ctx.Done():
+		case <-time.After(300 * time.Millisecond): // die Seite nicht bedrängen
+		}
+	}
+	if len(pfade) > 0 && len(feed.Products) == 0 {
+		return nil, true, errors.New("keins der Produkte ließ sich lesen")
+	}
+	return feed, true, nil
 }
 
 func anyStrings(in []string) []any {
