@@ -451,7 +451,7 @@ Die Gebühr wird proportional zur Haversine-Distanz berechnet
     recipient_addr = "Wallet-Adresse des Empfängers (0x…) – eine Fundus-ID wird automatisch übersetzt",
     recipient_first = "Empfänger-Adresse oben eingeben, um zu schreiben…",
     btn_send        = "Senden",
-    crypto_note     = "Ed25519 + X25519 + XChaCha20-Poly1305 + Argon2id",
+    crypto_note     = "Ed25519 + X25519 + ML-KEM-768 + XChaCha20-Poly1305 + Argon2id",
     placeholder_email   = "name@example.com",
     placeholder_password = "Min. 8 Zeichen",
     placeholder_contact = "FundusID (0x…) oder Public Key",

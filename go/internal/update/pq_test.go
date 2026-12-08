@@ -10,8 +10,9 @@ import (
 )
 
 func TestManifestPQR958(t *testing.T) {
-	alt, altAuth := ReleasePQPublic, signatureAuthority
-	defer func() { ReleasePQPublic, signatureAuthority = alt, altAuth }()
+	alt, altAuth, altDatei := ReleasePQPublic, signatureAuthority, releasePQDatei
+	defer func() { ReleasePQPublic, signatureAuthority, releasePQDatei = alt, altAuth, altDatei }()
+	releasePQDatei = "" // R964: der fest eingetragene Schlüssel gilt in diesem Test nicht
 	priv, _ := crypto.GenerateKey()
 	signatureAuthority = fundusAddress(&priv.PublicKey)
 	zip := t.TempDir() + "/f.zip"
@@ -61,5 +62,20 @@ func TestManifestPQR958(t *testing.T) {
 	m3.Signature = "0x" + strings.Repeat("00", 65)
 	if m3.Verify() == nil {
 		t.Fatal("ohne gültige secp256k1-Unterschrift angenommen")
+	}
+}
+
+// R964: Der fest eingetragene Release-Schlüssel muss ein gültiger
+// ML-DSA-65-Schlüssel sein – sonst nähme kein Node mehr ein Update an.
+func TestEingetragenerSchluesselR964(t *testing.T) {
+	alt := ReleasePQPublic
+	defer func() { ReleasePQPublic = alt }()
+	ReleasePQPublic = ""
+	p := PinnedPQPublic()
+	if p == "" {
+		t.Fatal("release_pq.pub ist leer")
+	}
+	if _, err := pqPublicAus(p); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -159,6 +159,11 @@ return function()
       <label for="f-price">%s</label>
       <input type="number" id="f-price" name="price" min="0" step="0.01" placeholder="0.00">
     </div>
+    <div class="field">
+      <label for="f-variants">Ausführungen <span style="font-weight:400;opacity:.7">(optional – z.&nbsp;B. Farbe oder Größe)</span></label>
+      <textarea id="f-variants" rows="3" placeholder="Eine je Zeile:  Name | Preis&#10;Blau | 19,90&#10;Rot | 21,50"></textarea>
+      <div class="meta">Käufer wählen beim Kauf eine Ausführung. Der Bestand gilt für alle zusammen; der Preis oben wird dann aus den Ausführungen übernommen.</div>
+    </div>
     <div class="form-row">
       <label for="f-quantity">Verfügbare Stückzahl</label>
       <input type="number" id="f-quantity" name="quantity" min="1" step="1" value="1">

@@ -451,7 +451,7 @@ The fee is calculated proportionally to the Haversine distance
     recipient_addr = "Recipient's wallet address (0x…) – a Fundus ID is translated automatically",
     recipient_first = "Enter a recipient address above to start writing…",
     btn_send        = "Send",
-    crypto_note     = "Ed25519 + X25519 + XChaCha20-Poly1305 + Argon2id",
+    crypto_note     = "Ed25519 + X25519 + ML-KEM-768 + XChaCha20-Poly1305 + Argon2id",
     placeholder_email   = "name@example.com",
     placeholder_password = "Min. 8 characters",
     placeholder_contact = "FundusID (0x…) or Public Key",

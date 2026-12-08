@@ -17,6 +17,8 @@ package api
 // Jetzt prüft der Speicher jeden Schreibweg mit diesen Prüfern.
 
 import (
+	"context"
+	"sync"
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
@@ -71,6 +73,7 @@ func keydirPruefen(neu, alt *storage.Record) bool {
 	if !identity.Verify([]byte(fid+"|"+x), recText(neu, "sig"), fid, recText(neu, "ed25519")) {
 		return false
 	}
+	keydirKEMPruefen(neu, alt, fid, x)
 	if ziel == fid {
 		w := strings.ToLower(recText(neu, "wallet_address"))
 		if w != "" && !keydirWalletBelegt(neu, fid, w) {
@@ -97,6 +100,79 @@ func keydirPruefen(neu, alt *storage.Record) bool {
 	}
 	addr, err := chain.RecoverMessageSigner("keydir", keydirChainText(ziel, fid), csig)
 	return err == nil && strings.EqualFold(addr.Hex(), ziel)
+}
+
+// keydirKEMBelegt: Steht im Eintrag ein ML-KEM-768-Schlüssel, den das Konto
+// zusammen mit seinem X25519-Schlüssel unterschrieben hat? (R963)
+func keydirKEMBelegt(r *storage.Record, fid, x string) string {
+	k := strings.ToLower(recText(r, "mlkem"))
+	if k == "" || !identity.MLKEMPubValid(k) ||
+		!identity.Verify(identity.KeydirKEMText(fid, x, k), recText(r, "ksig"), fid, recText(r, "ed25519")) {
+		return ""
+	}
+	return k
+}
+
+// keydirKEMPruefen: Ein nicht belegter ML-KEM-Schlüssel wird entfernt. Ein
+// belegter geht nicht verloren, wenn eine Fassung ohne ihn eintrifft – sonst
+// könnte jemand mit einer alten Kopie des Eintrags die Absender zurück auf
+// X25519 allein zwingen.
+func keydirKEMPruefen(neu, alt *storage.Record, fid, x string) {
+	if keydirKEMBelegt(neu, fid, x) != "" {
+		return
+	}
+	delete(neu.Data, "mlkem")
+	delete(neu.Data, "ksig")
+	if alt == nil || alt.DeletedAt != nil || alt.Data == nil || strings.ToLower(recText(alt, "fundus_id")) != fid ||
+		!strings.EqualFold(recText(alt, "x25519"), x) || !strings.EqualFold(recText(alt, "ed25519"), recText(neu, "ed25519")) {
+		return
+	}
+	if k := keydirKEMBelegt(alt, fid, x); k != "" {
+		neu.Data["mlkem"], neu.Data["ksig"] = k, recText(alt, "ksig")
+	}
+}
+
+// keydirKEMSetzen trägt den eigenen ML-KEM-Schlüssel samt Unterschrift ein.
+func keydirKEMSetzen(d map[string]any, id *identity.Identity) {
+	fid, x, k := strings.ToLower(id.FundusID), id.X25519PublicKeyHex(), id.MLKEMPublicKeyHex()
+	if k == "" {
+		return
+	}
+	if sig, err := id.Sign(identity.KeydirKEMText(fid, x, k)); err == nil {
+		d["mlkem"], d["ksig"] = k, sig
+	}
+}
+
+var keydirKEMGefragt sync.Map // Empfänger → Zeit der letzten Nachfrage
+
+// keydirKEM: geprüfter ML-KEM-Schlüssel eines Empfängers aus dem Verzeichnis –
+// nur, wenn der Eintrag zum X25519-Schlüssel passt, an den verschlüsselt wird.
+func (s *Server) keydirKEM(empfaenger, x25519Hex string) string {
+	if s.store == nil || empfaenger == "" {
+		return ""
+	}
+	rec, err := s.store.Get(storage.RecordKeyDir, "keydir:"+strings.ToLower(empfaenger))
+	if err != nil || rec == nil || rec.Data == nil || rec.DeletedAt != nil {
+		// Eintrag hier noch unbekannt (z. B. Antwort auf eine erste Nachricht):
+		// im Hintergrund holen, damit die nächste Nachricht hybrid geht.
+		if s.node != nil {
+			e := strings.ToLower(empfaenger)
+			if t, ok := keydirKEMGefragt.Load(e); !ok || time.Now().Unix()-t.(int64) > 600 {
+				keydirKEMGefragt.Store(e, time.Now().Unix())
+				s.safeGo("keydir-kem", func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+					defer cancel()
+					s.keyDirHolen(ctx, e)
+				})
+			}
+		}
+		return ""
+	}
+	x := recText(rec, "x25519")
+	if !strings.EqualFold(strings.TrimPrefix(x, "0x"), strings.TrimPrefix(x25519Hex, "0x")) {
+		return ""
+	}
+	return keydirKEMBelegt(rec, strings.ToLower(recText(rec, "fundus_id")), x)
 }
 
 // keydirUnterschriften: wsig (Konto → Wallet) und csig (Wallet → Konto).

@@ -59,7 +59,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # Logik-Version DIESES Skripts. Wird nur erhoeht, wenn sich am Ablauf etwas
 # aendert, das fuer ein Release noetig ist. Neuere Skripte im ZIP ersetzen
 # dieses automatisch (siehe "Skripte aktualisieren").
-$ScriptVersion = 4
+$ScriptVersion = 5
 Write-Host "push-release.ps1 - Skript-Version $ScriptVersion" -ForegroundColor Cyan
 
 # -- 1. Voraussetzungen -------------------------------------------------------
@@ -251,6 +251,15 @@ if (-not $DryRun) {
 $pqPub = ((& $FA pq-pub --key-file $keyFull) -join "").Trim()
 if ($LASTEXITCODE -ne 0 -or $pqPub -notmatch '^[0-9a-f]{3904}$') {
     Fail "fundus-admin pq-pub lieferte keinen ML-DSA-Schluessel (Schluesseldatei beschreibbar? fundus-admin A2 oder neuer?)"
+}
+# R964: Der Schluessel steht fest im Quelltext (release_pq.pub). Passt die
+# Schluesseldatei nicht dazu, wuerde kein Node dieses Release annehmen.
+$pqFest = Join-Path $src "go\internal\update\release_pq.pub"
+if (Test-Path $pqFest) {
+    $fest = ((Get-Content $pqFest -Raw) + "").Trim().ToLower()
+    if ($fest -and $fest -ne $pqPub.ToLower()) {
+        Fail "Der ML-DSA-Schluessel der Schluesseldatei passt nicht zum fest eingetragenen Release-Schluessel (release_pq.pub). Falsche Schluesseldatei?"
+    }
 }
 $pqFlag = "-X github.com/fundus/node/internal/update.ReleasePQPublic=$pqPub"
 Ok ("ML-DSA-Schluessel der Releases: " + $pqPub.Substring(0, 16) + "... (wird im Programm verankert)")

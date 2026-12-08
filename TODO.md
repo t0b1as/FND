@@ -33,11 +33,18 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R964:** Öffentlicher ML-DSA-Schlüssel der Releases fest eingetragen (`go/internal/update/release_pq.pub`, 2b91f9f1…572e). push-release.ps1 (Skript-Version 5) bricht ab, wenn die Schlüsseldatei nicht dazu passt.
+- [x] **R963:** Messenger hybrid X25519 + ML-KEM-768 (Text, Dateien, Anruf-Signale, Partner-Freigaben, Quittungen):
+  - `identity/hybrid.go`: ML-KEM-Schlüssel aus dem Konto-Seed, HybridSeal/HybridOpen (Schlüssel aus ECDH-Geheimnis + KEM-Geheimnis + Kapsel).
+  - Verzeichnis (keydir): Felder `mlkem` + `ksig` (Konto unterschreibt fid|x25519|mlkem); ein belegter Schlüssel geht durch alte Fassungen nicht verloren (kein Herabstufen).
+  - Nachricht: Feld `kem` (Kapsel), in der Unterschrift enthalten. Ohne ML-KEM-Schlüssel des Empfängers weiter klassisch.
+  - Offen (PQ): Feed-Beitragsschlüssel (feedGeheimnis), selbst-verschlüsselte Daten/Verlauf/Partner-Schlüssel (SelfEncrypt), Fundus-ID (Ed25519) – Nachrichten-UNTERSCHRIFT ist weiter nur Ed25519.
+- [x] **R962:** Wallet: Zeile „Krypto-Stack“ zeigt ab Block 1.000.000 „secp256k1 + ML-DSA-65“ (aus /api/v1/chain/pq). Ausführungen auch im Formular „Angebot anlegen“.
 - [x] **R961:** Ausführungen (Varianten) an Angeboten + Dubletten aus dem Shop-Import:
   - Angebot mit `variants` (Name, Preis, aus), gemeinsamer Bestand; Auswahl auf der Angebotsseite, Preisprüfung im Node (Escrow `variant`, PayPal `variante`), Warenkorb je Ausführung, Bearbeiten-Feld.
   - Shop-Import legt je Produkt EIN Angebot an, übernimmt vorhandene (`shop_key`) statt neu anzulegen, speichert die Ablage zwischendurch.
   - `shop_zusammen.go`: vorhandene Dubletten/Varianten-Angebote zusammenführen (automatisch nach dem Start, Knopf in den Einstellungen), ohne die Quelle.
-  - Offen: Bestand je Ausführung (bisher gemeinsam); Ausführungen im Formular „Angebot anlegen“ (bisher nur Bearbeiten/Import).
+  - Offen: Bestand je Ausführung (bisher gemeinsam).
 - [x] **R958:** Offene Punkte aus R957 (vor dem ersten Deploy):
       - Update-Manifeste doppelt unterschrieben (secp256k1 + ML-DSA-65). Der öffentliche
         ML-DSA-Schlüssel wird beim Release-Bau im Programm verankert (push-release.ps1 →
@@ -65,8 +72,8 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
         Datenordner – MITSICHERN) und die Wallets angemeldeter Nutzer (Seed aus den Wörtern,
         nie aus dem secp256k1-Schlüssel). Wallet-Seite zeigt den Stand, GET /api/v1/chain/pq.
       - ML-DSA: Kopie von crypto/internal/fips140/mldsa aus Go 1.26 (internal/mldsa).
-- [ ] Chain: Konten ohne ML-DSA-Schlüssel bleiben so angreifbar wie bisher (Entscheidung:
-      Pflicht-Höhe/Einfrieren ja oder nein); hinterlegte Fremd-Wallets aus der Zeit vor R957
+- [ ] Chain: Konten ohne ML-DSA-Schlüssel bleiben so angreifbar wie bisher. ENTSCHIEDEN (8.12.2026):
+      kein Einfrieren – Konten sollen auch später noch migrieren können; hinterlegte Fremd-Wallets aus der Zeit vor R957
       müssen einmal neu hinterlegt werden.
 - [x] **R956:** Spiele. Betreiber lädt ein Spiel als ZIP hoch (Einstellungen → Spiele, max. 300 MB):
       index.html (auch im Unterordner) oder spiel.json bestimmt die Wurzel, übernommen werden nur

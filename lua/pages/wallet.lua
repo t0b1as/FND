@@ -27,7 +27,7 @@ ngx.print(string.format([[
     </div>
     <div class="id-row">
       <span class="id-label">]] .. t("wallet.crypto_stack") .. [[</span>
-      <span class="id-val">Argon2id → secp256k1 · Ed25519 · X25519 · XChaCha20-Poly1305 · BLAKE3-256</span>
+      <span class="id-val" id="krypto-stack">Argon2id → secp256k1 · Ed25519 · X25519 + ML-KEM-768 · XChaCha20-Poly1305 · BLAKE3-256</span>
     </div>
   </div>
 </div>
@@ -1263,6 +1263,9 @@ async function confirmSeedBackup(){
   // R957: Stand der Umstellung auf die doppelte Unterschrift (secp256k1 + ML-DSA-65).
   fetch('/api/v1/chain/pq', {credentials:'same-origin'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
     if (!d) return;
+    // R962: Der Krypto-Stack oben zeigt die zweite Unterschrift, sobald sie gilt.
+    var ks = document.getElementById('krypto-stack');
+    if (ks && d.aktiv) ks.textContent = ks.textContent.replace('secp256k1', 'secp256k1 + ML-DSA-65');
     var t = document.getElementById('pq-text'), w = d.wallet, z = [];
     function zeile(x){ var p = document.createElement('div'); p.textContent = x; t.appendChild(p); }
     if (!d.aktiv) zeile('Ab Block ' + d.ab_block.toLocaleString('de-DE') + ' unterschreibt jede Wallet zusätzlich mit ML-DSA-65 (jetzt Block ' + d.hoehe.toLocaleString('de-DE') + '). Dein Schlüssel wird dann selbsttätig hinterlegt.');

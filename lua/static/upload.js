@@ -704,7 +704,24 @@ async function submitListing(event) {
     const thumbnails   = fm.images;
     const videoHashes  = fm.video_hashes;
 
+    // R961/R962: Ausführungen "Name | Preis | aus", eine je Zeile
+    const ausfuehrungen = [];
+    for (const z of ((document.getElementById("f-variants") || {}).value || "").split("\n")) {
+        if (!z.trim()) continue;
+        const t = z.split("|").map(s => s.trim());
+        const preis = parseFloat((t[1] || "").replace(/[^0-9.,]/g, "").replace(",", "."));
+        if (!t[0] || !(preis > 0)) {
+            if (submitStatus) submitStatus.innerHTML = '<span class="error">Ausführung „' + z.trim().replace(/[<>&]/g, "") + '“: bitte als Name | Preis angeben.</span>';
+            const b = document.getElementById("submit-btn"); if (b) b.disabled = false;
+            return;
+        }
+        const o = { name: t[0], price: preis };
+        if (/^(aus|nein|0)$/i.test(t[2] || "")) o.aus = true;
+        ausfuehrungen.push(o);
+    }
+
     const payload = {
+        variants:     ausfuehrungen.length ? ausfuehrungen : undefined,
         title:        getField("f-title"),
         category:     categoryValue(),
         attrs:        await attrWerteLesen(categoryValue()), // R652

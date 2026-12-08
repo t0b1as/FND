@@ -247,6 +247,9 @@ func (s *Server) buildSession(id *identity.Identity) *Session {
 			}
 			return ""
 		})
+		// R963: hybrid verschlüsseln, sobald der Empfänger einen ML-KEM-Schlüssel
+		// im geprüften Verzeichnis hat.
+		sess.messenger.SetKEMResolver(s.keydirKEM)
 		// Mehrgeräte-Betrieb (R586): alle Nodes dieses Kontos.
 		sess.messenger.SetPeerIDsResolver(func(fundusID string) []string {
 			rec, e := s.store.Get(storage.RecordKeyDir, "keydir:"+strings.ToLower(fundusID))
@@ -1912,6 +1915,7 @@ func (s *Server) keyDirPublish(c *gin.Context) {
 		return
 	}
 	kdata := map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": sess.identity.PublicKeyHex, "sig": sig}
+	keydirKEMSetzen(kdata, sess.identity) // R963
 	if old, e := s.store.Get(storage.RecordKeyDir, "keydir:"+fid); e == nil && old != nil && old.Data != nil {
 		for _, k := range []string{"peers", "peer_id", "home_peer", "wallet_address", "wsig"} {
 			if v, ok := old.Data[k]; ok {
@@ -1974,6 +1978,7 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 	// werden — sonst holen Sender per Peer-Request den alten Key und die
 	// Entschlüsselung scheitert ("message authentication failed").
 	curX := id.X25519PublicKeyHex()
+	curKEM := id.MLKEMPublicKeyHex() // R963: fehlt er im Eintrag, wird neu geschrieben
 	myPeerID := ""
 	if s.node != nil {
 		myPeerID = s.node.ID().String()
@@ -1990,7 +1995,7 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 		if homePeer == "" {
 			homePeer = pid // Altbestand: bisheriger Node gilt als Heim
 		}
-		if stored, _ := rec.Data["x25519"].(string); stored == curX && hp != "" && pid == myPeerID {
+		if stored, _ := rec.Data["x25519"].(string); stored == curX && hp != "" && pid == myPeerID && recText(rec, "mlkem") == curKEM {
 			// R955: Wallet-Adresse muss unterschrieben im Eintrag stehen.
 			fidOK = chain == "" || chain == fid || keydirWalletBelegt(rec, fid, chain)
 		}
@@ -2018,7 +2023,7 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 	if chain == "" || chain == fid {
 		chainOK = true // keine separate Chain-Adresse nötig
 	} else if rec, e := s.store.Get(storage.RecordKeyDir, "keydir:"+chain); e == nil && rec != nil {
-		if stored, _ := rec.Data["x25519"].(string); stored == curX && recText(rec, "csig") != "" {
+		if stored, _ := rec.Data["x25519"].(string); stored == curX && recText(rec, "csig") != "" && recText(rec, "mlkem") == curKEM {
 			chainOK = true
 		}
 	}
@@ -2037,6 +2042,7 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 	wsig, csig := keydirUnterschriften(id, fid, chain) // R955
 	kdata := map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": id.PublicKeyHex, "sig": sig,
 		"home_peer": homePeer}
+	keydirKEMSetzen(kdata, id) // R963
 	if wsig != "" {
 		kdata["wallet_address"], kdata["wsig"] = chain, wsig
 	}
@@ -2071,6 +2077,7 @@ func (s *Server) ensureKeyDir(c *gin.Context, id *identity.Identity) {
 			Data: map[string]any{"fundus_id": fid, "x25519": x25519, "ed25519": id.PublicKeyHex, "sig": sig, "peer_id": myPeerID, "home_peer": homePeer,
 				"wsig": wsig, "csig": csig},
 		}
+		keydirKEMSetzen(crec.Data, id) // R963
 		_ = s.store.Put(crec)
 		crecRaw, _ = json.Marshal(crec)
 		if s.node != nil {

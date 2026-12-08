@@ -2,6 +2,8 @@
 //
 // Crypto-Stack:
 //   X25519 ECDH → Shared Secret → Argon2id → XChaCha20-Poly1305
+//   R963: zusätzlich ML-KEM-768 (hybrid), sobald der Empfänger einen solchen
+//   Schlüssel im Verzeichnis hat – Schlüssel aus BEIDEN Geheimnissen.
 //   Signaturen:   Ed25519 (deterministisch, kein Nonce-Leck)
 //   Audio/Video:  WebRTC DTLS-SRTP (Browser-nativ) + verschlüsseltes Signaling
 //
@@ -68,6 +70,10 @@ type Message struct {
 	RecipientID string      `json:"recipient_id"`
 	SenderID    string      `json:"sender_id"`
 	SenderPubX  string      `json:"sender_pub_x"` // X25519 PubKey des Senders für ECDH
+	// R963: ML-KEM-768-Kapsel an den Empfänger (hex). Gesetzt = hybrid
+	// verschlüsselt (X25519 + ML-KEM-768); leer = nur X25519 (Altbestand bzw.
+	// Empfänger ohne ML-KEM-Schlüssel im Verzeichnis).
+	KEM string `json:"kem,omitempty"`
 	Type        MessageType `json:"type"`
 	Timestamp   time.Time   `json:"ts"`
 
@@ -160,6 +166,7 @@ type MessageHandler func(msg *Message, payload *Payload)
 // Messenger verwaltet E2E-Verschlüsselung, Senden und Empfang.
 type Messenger struct {
 	recipientPeerIDs func(fundusID string) []string // alle Nodes des Empfängers (R586)
+	recipientKEM     func(fundusID, x25519Hex string) string // R963: ML-KEM-Schlüssel des Empfängers ("" = keiner bekannt)
 	sentHookMu sync.RWMutex
 	sentHook   func(recipientID string, msg *Message)
 	identity *identity.Identity
@@ -194,6 +201,25 @@ func (m *Messenger) SetPeerIDsResolver(fn func(fundusID string) []string) {
 	m.mu.Lock()
 	m.recipientPeerIDs = fn
 	m.mu.Unlock()
+}
+
+// SetKEMResolver setzt die Funktion, die den ML-KEM-768-Schlüssel eines
+// Empfängers liefert (aus dem geprüften Schlüsselverzeichnis). Liefert sie
+// einen, wird hybrid verschlüsselt (R963).
+func (m *Messenger) SetKEMResolver(fn func(fundusID, x25519Hex string) string) {
+	m.mu.Lock()
+	m.recipientKEM = fn
+	m.mu.Unlock()
+}
+
+// sigDaten: was der Absender unterschreibt. Die ML-KEM-Kapsel gehört dazu,
+// damit sie unterwegs nicht ausgetauscht werden kann.
+func sigDaten(msg *Message) []byte {
+	d := msg.EncryptedPayload + msg.Timestamp.Format(time.RFC3339Nano)
+	if msg.KEM != "" {
+		d += "|kem|" + msg.KEM
+	}
+	return []byte(d)
 }
 
 // SetPeerIDResolver setzt die Funktion, die FundusID → Peer-ID auflöst
@@ -301,9 +327,23 @@ func (m *Messenger) sendPayload(ctx context.Context, recipientID, recipientX2551
 		return nil, fmt.Errorf("messenger: max %d KB", MaxMessageSize/1024)
 	}
 
-	// 1. X25519 ECDH + Argon2id → XChaCha20-Schlüssel
-	sharedSecret, err := m.identity.ECDHSharedSecret(recipientX25519Hex)
-	if err != nil { return nil, fmt.Errorf("messenger: ECDH: %w", err) }
+	// 1. Schlüssel: X25519 ECDH + Argon2id, dazu ML-KEM-768, wenn der
+	//    Empfänger einen solchen Schlüssel im Verzeichnis hat (R963).
+	m.mu.RLock()
+	kemFn := m.recipientKEM
+	m.mu.RUnlock()
+	var sharedSecret []byte
+	kemKapsel := ""
+	if kemFn != nil {
+		if kem := kemFn(recipientID, recipientX25519Hex); kem != "" {
+			sharedSecret, kemKapsel, err = m.identity.HybridSeal(recipientX25519Hex, kem)
+			if err != nil { return nil, fmt.Errorf("messenger: Hybrid-Schlüssel: %w", err) }
+		}
+	}
+	if sharedSecret == nil {
+		sharedSecret, err = m.identity.ECDHSharedSecret(recipientX25519Hex)
+		if err != nil { return nil, fmt.Errorf("messenger: ECDH: %w", err) }
+	}
 
 	// 2. XChaCha20-Poly1305 verschlüsseln
 	encrypted, err := identity.Encrypt(payloadBytes, sharedSecret)
@@ -321,10 +361,11 @@ func (m *Messenger) sendPayload(ctx context.Context, recipientID, recipientX2551
 		Timestamp:        now,
 		EncryptedPayload: hex.EncodeToString(encrypted),
 		ExpiresAt:        &exp,
+		KEM:              kemKapsel,
 	}
 
 	// 4. Ed25519 signieren
-	sigData := []byte(msg.EncryptedPayload + msg.Timestamp.Format(time.RFC3339Nano))
+	sigData := sigDaten(msg)
 	sig, err := m.identity.Sign(sigData)
 	if err != nil { return nil, err }
 	msg.Signature = sig
@@ -448,7 +489,7 @@ func (m *Messenger) handleIncoming(data []byte) {
 		senderPubKey = ""
 	}
 
-	sigData := []byte(msg.EncryptedPayload + msg.Timestamp.Format(time.RFC3339Nano))
+	sigData := sigDaten(&msg)
 	if senderPubKey != "" && !identity.Verify(sigData, msg.Signature, msg.SenderID, senderPubKey) {
 		m.log.Warn("Ungültige Signatur", zap.String("from", msg.SenderID[:10]+"…"))
 		return
@@ -459,9 +500,14 @@ func (m *Messenger) handleIncoming(data []byte) {
 		m.log.Warn("SenderPubX fehlt")
 		return
 	}
-	sharedSecret, err := m.identity.ECDHSharedSecret(msg.SenderPubX)
+	var sharedSecret []byte
+	if msg.KEM != "" { // R963: hybrid
+		sharedSecret, err = m.identity.HybridOpen(msg.SenderPubX, msg.KEM)
+	} else {
+		sharedSecret, err = m.identity.ECDHSharedSecret(msg.SenderPubX)
+	}
 	if err != nil {
-		m.log.Debug("ECDH fehlgeschlagen (nicht für uns)", zap.Error(err))
+		m.log.Debug("Schlüsselaustausch fehlgeschlagen (nicht für uns)", zap.Error(err))
 		return
 	}
 
