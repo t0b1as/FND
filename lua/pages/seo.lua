@@ -12,17 +12,36 @@ local function x(s)
     return (tostring(s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
 end
 
+-- R966: letzte vollständige Sitemap dieses Workers. Antwortet der Node gerade
+-- nicht (Neustart, hohe Last), bekam der Abrufer bisher eine gültige Sitemap
+-- OHNE Angebote – Suchmaschinen hätten daraus geschlossen, dass es keine gibt.
+local letzte_gute
+
 function _M.sitemap()
+    local d = render.api_get("/v1/listings/sitemap")
+    if not (d and type(d.angebote) == "table") then
+        if letzte_gute then
+            ngx.header["Content-Type"] = "application/xml; charset=utf-8"
+            ngx.header["Cache-Control"] = "no-cache"
+            ngx.print(letzte_gute)
+            return
+        end
+        ngx.status = 503
+        ngx.header["Retry-After"] = "300"
+        ngx.header["Content-Type"] = "text/plain; charset=utf-8"
+        ngx.header["Cache-Control"] = "no-store"
+        ngx.print("Sitemap gerade nicht verfügbar – bitte später erneut abrufen.\n")
+        return
+    end
     ngx.header["Content-Type"] = "application/xml; charset=utf-8"
-    ngx.header["Cache-Control"] = "public, max-age=3600"
+    ngx.header["Cache-Control"] = "public, max-age=600"
     local out = {
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
         '<url><loc>' .. x(render.absolut("/")) .. '</loc></url>',
         '<url><loc>' .. x(render.absolut("/listings")) .. '</loc><changefreq>hourly</changefreq></url>',
     }
-    local d = render.api_get("/v1/listings/sitemap")
-    if d and type(d.angebote) == "table" then
+    do
         for _, a in ipairs(d.angebote) do
             if a.id and a.shop ~= true then
                 local lm = (type(a.updated) == "string" and a.updated:match("^%d%d%d%d%-%d%d%-%d%d$")) and
@@ -33,7 +52,8 @@ function _M.sitemap()
         end
     end
     out[#out + 1] = '</urlset>'
-    ngx.print(table.concat(out, "\n"))
+    letzte_gute = table.concat(out, "\n")
+    ngx.print(letzte_gute)
 end
 
 function _M.robots()
