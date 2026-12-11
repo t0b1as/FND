@@ -33,6 +33,7 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R965:** Google: Importierte Shop-Angebote mit „Shop-Seite als Original“ standen nicht in der Sitemap und zeigten per rel=canonical auf den (gekündigten) Webshop. Einstellung wird jetzt beim Speichern und nach dem Start an den vorhandenen Angeboten nachgezogen (`shopOriginalNachziehen`), ohne Feed-Adresse entfällt auch der Verweis „zur Produktseite“.
 - [x] **R964:** Öffentlicher ML-DSA-Schlüssel der Releases fest eingetragen (`go/internal/update/release_pq.pub`, 2b91f9f1…572e). push-release.ps1 (Skript-Version 5) bricht ab, wenn die Schlüsseldatei nicht dazu passt.
 - [x] **R963:** Messenger hybrid X25519 + ML-KEM-768 (Text, Dateien, Anruf-Signale, Partner-Freigaben, Quittungen):
   - `identity/hybrid.go`: ML-KEM-Schlüssel aus dem Konto-Seed, HybridSeal/HybridOpen (Schlüssel aus ECDH-Geheimnis + KEM-Geheimnis + Kapsel).

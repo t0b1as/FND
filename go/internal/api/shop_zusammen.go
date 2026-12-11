@@ -276,6 +276,45 @@ func shopAblageNachfuehren(eintraege map[string]*shopSpiegelEintrag, prod string
 	eintraege[prod] = neu
 }
 
+// shopOriginalNachziehen (R965): Importierte Angebote, die für Suchmaschinen
+// auf den Webshop als Original zeigen (rel=canonical), stehen nicht in der
+// Sitemap und werden von Google nicht aufgenommen. Ist die Einstellung
+// abgeschaltet – oder gibt es den Shop nicht mehr (keine Feed-Adresse) –, muss
+// das an den vorhandenen Angeboten nachgezogen werden; der Import selbst kommt
+// ohne erreichbaren Shop nie dazu. Ohne Feed-Adresse verschwindet auch der
+// Verweis „zur Produktseite“, er führte ins Leere.
+func (s *Server) shopOriginalNachziehen(ctx context.Context, cfg shopSpiegelConfig) int {
+	shopWeg := strings.TrimSpace(cfg.FeedURL) == ""
+	if cfg.Canonical && !shopWeg {
+		return 0
+	}
+	n := 0
+	for _, l := range s.shopEigeneAngebote() {
+		for _, r := range l {
+			if ctx.Err() != nil {
+				return n
+			}
+			body := map[string]any{}
+			if k, _ := r.Data["shop_canonical"].(bool); k {
+				body["shop_canonical"] = false
+			}
+			if _, hat := r.Data["shop_url"]; hat && shopWeg {
+				body["shop_url"] = nil
+			}
+			if len(body) == 0 {
+				continue
+			}
+			if err := s.shopSpiegelAendern(ctx, r, body); err == nil {
+				n++
+			}
+		}
+	}
+	if n > 0 && s.log != nil {
+		s.log.Info("Shop-Angebote: Verweis auf den Webshop als Original entfernt (R965)", zap.Int("angebote", n))
+	}
+	return n
+}
+
 // shopNurZusammenfuehren: aufräumen ohne Import (nach dem Start und per Knopf).
 func (s *Server) shopNurZusammenfuehren() (shopZusammenErgebnis, bool) {
 	if s.store == nil || !shopSpiegelLaeuft.CompareAndSwap(false, true) {
@@ -288,6 +327,7 @@ func (s *Server) shopNurZusammenfuehren() (shopZusammenErgebnis, bool) {
 	shopSpiegelMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	s.shopOriginalNachziehen(ctx, d.Config)
 	erg := s.shopZusammenfuehren(ctx, d.Eintraege)
 	if erg.Zusammen+erg.Entfernt > 0 || len(erg.Hinweise) > 0 {
 		shopSpiegelMu.Lock()

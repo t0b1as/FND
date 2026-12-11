@@ -149,3 +149,40 @@ func TestVariantenPayPalR961(t *testing.T) {
 		}
 	}
 }
+
+func TestShopOriginalNachziehenR965(t *testing.T) {
+	store, err := storage.New(t.TempDir(), zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: &config.Config{DataDir: t.TempDir()}, store: store, log: zap.NewNop()}
+	me := s.nodeID()
+	for _, id := range []string{"a", "b"} {
+		_ = store.Put(&storage.Record{ID: id, Type: storage.RecordListing, OwnerID: me, Data: map[string]any{"title": "T " + id, "price_min": 5.0,
+			"quantity": float64(1), "shop_key": id, "shop_canonical": true, "shop_url": "https://www.beispiel.de/shop/" + id}})
+	}
+	ctx := context.Background()
+	// Shop läuft, Einstellung an: nichts ändern
+	if n := s.shopOriginalNachziehen(ctx, shopSpiegelConfig{FeedURL: "https://www.beispiel.de/shop", Canonical: true}); n != 0 {
+		t.Fatal("geändert trotz Einstellung", n)
+	}
+	// Einstellung aus: Original-Verweis weg, Verweis auf die Produktseite bleibt
+	if n := s.shopOriginalNachziehen(ctx, shopSpiegelConfig{FeedURL: "https://www.beispiel.de/shop"}); n != 2 {
+		t.Fatal("nicht nachgezogen", n)
+	}
+	r, _ := store.Get(storage.RecordListing, "a")
+	if r.Data["shop_canonical"] != false || r.Data["shop_url"] == nil {
+		t.Fatalf("%+v", r.Data)
+	}
+	// Shop gibt es nicht mehr: auch der Verweis verschwindet – selbst wenn der Haken noch sitzt
+	if n := s.shopOriginalNachziehen(ctx, shopSpiegelConfig{Canonical: true}); n != 2 {
+		t.Fatal("Verweis nicht entfernt", n)
+	}
+	r, _ = store.Get(storage.RecordListing, "b")
+	if _, hat := r.Data["shop_url"]; hat || r.Data["shop_canonical"] != false {
+		t.Fatalf("%+v", r.Data)
+	}
+	if n := s.shopOriginalNachziehen(ctx, shopSpiegelConfig{}); n != 0 {
+		t.Fatal("zweiter Lauf ändert noch", n)
+	}
+}

@@ -251,6 +251,9 @@ func (s *Server) shopSpiegelSpeichern(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	// R965: geänderte Einstellung "Shop-Seite als Original" gleich an den
+	// vorhandenen Angeboten nachziehen (geht ohne erreichbaren Shop).
+	s.safeGo("shop-original", func() { s.shopNurZusammenfuehren() })
 	c.JSON(http.StatusOK, gin.H{"ok": true, "config": d.Config})
 }
 

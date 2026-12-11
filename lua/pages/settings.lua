@@ -2178,6 +2178,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;font-size:13px"><input type="checkbox" id="ss-aktiv"> Automatisch abgleichen – Änderungen übernehmen, entfernte Produkte löschen</label>
       <div class="hs-grid" style="margin-top:6px"><label for="ss-intervall">Abgleich alle … Minuten</label><input id="ss-intervall" type="number" min="15" max="1440" step="5"></div>
       <label style="display:flex;gap:8px;align-items:center;margin:6px 0 0;font-size:13px"><input type="checkbox" id="ss-canonical"> Für Google die Shop-Seite als Original angeben</label>
+      <div class="set-hint" style="margin:2px 0 0 24px">Nur einschalten, solange der Webshop läuft: Diese Angebote stehen dann <b>nicht</b> in der Sitemap, Google zeigt die Shop-Seite statt der Fundus-Seite. Gibt es den Shop nicht mehr: Haken entfernen (oder die Feed-Adresse leeren) und speichern.</div>
     </details>
     <div class="hs-abschnitt" style="margin-top:16px">Kategorien</div>
     <p class="set-hint" style="margin:0 0 6px">Eine Zeile je Shop-Kategorie: <code>Shop-Kategorie = Fundus-Kategorie</code>. Feste Kategorien: <span id="ss-kats"></span>. Andere Namen werden als eigene Kategorie übernommen.</p>
