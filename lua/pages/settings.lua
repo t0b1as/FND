@@ -2160,6 +2160,52 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
 </script>
 
 <!-- ── Shop-Import (R959): Produkte eines Webshops als Angebote ── -->
+<div class="set-card" id="suchmaschinen">
+  <div class="set-head"><h3>Suchmaschinen</h3></div>
+  <div class="set-body">
+    <p class="set-hint" style="margin:0 0 10px">Google findet die Angebote über die <a href="/sitemap.xml" target="_blank">Sitemap</a>. <b>Bing</b> (und damit DuckDuckGo, Ecosia, Yahoo) bestätigt die Seite über die Datei <code>BingSiteAuth.xml</code> – den Code daraus hier eintragen. Mit <b>IndexNow</b> meldet der Node neue, geänderte und gelöschte Angebote selbst an Bing und Yandex.</p>
+    <div class="hs-grid">
+      <label for="seo-bing">Bing-Code</label><input id="seo-bing" autocomplete="off" placeholder="Zeichenfolge zwischen &lt;user&gt; und &lt;/user&gt;">
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;font-size:13px"><input type="checkbox" id="seo-indexnow"> Angebote über IndexNow melden</label>
+    <div class="hs-actions" style="margin-top:10px">
+      <button type="button" class="btn" id="seo-speichern" style="width:auto">Speichern</button>
+      <button type="button" class="btn" id="seo-alle" style="width:auto" title="Einmal alle Angebote melden, z. B. nach der Anmeldung bei Bing">Alle Angebote jetzt melden</button>
+    </div>
+    <p class="set-hint" id="seo-stand" style="margin:8px 0 0"></p>
+    <p class="set-hint" id="seo-meldung" style="margin:4px 0 0"></p>
+  </div>
+</div>
+<script>
+(function(){
+  function $(i){ return document.getElementById(i); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function laden(){
+    fetch('/api/v1/admin/seo', {credentials:'same-origin'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      if (!d) return;
+      $('seo-bing').value = d.bing_code || ''; $('seo-indexnow').checked = !!d.indexnow;
+      var z = [];
+      z.push(d.basis ? 'Öffentliche Adresse: <b>' + esc(d.basis) + '</b>' : '<b>Keine öffentliche https-Adresse bekannt</b> – ohne sie wird nichts gemeldet (Lasche E-Mail → Öffentliche Adresse).');
+      if (d.basis && d.bing_code) z.push('Bestätigungsdatei: <a href="/BingSiteAuth.xml" target="_blank">/BingSiteAuth.xml</a>');
+      if (d.basis && d.indexnow_key) z.push('IndexNow-Schlüssel: <a href="/' + esc(d.indexnow_key) + '.txt" target="_blank">/' + esc(d.indexnow_key) + '.txt</a>');
+      var l = d.letzte || {};
+      if (l.zeit) z.push('Letzte Meldung: ' + new Date(l.zeit * 1000).toLocaleString('de-DE') + ' – ' + (l.anzahl || 0) + ' Adressen, ' + esc(l.meldung || '') + (l.status ? ' (HTTP ' + l.status + ')' : ''));
+      $('seo-stand').innerHTML = z.join('<br>');
+    }).catch(function(){});
+  }
+  function senden(pfad, daten, ok){
+    var m = $('seo-meldung'); m.textContent = '…';
+    fetch('/api/v1/admin/seo' + pfad, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify(daten)})
+      .then(function(r){ return r.json().then(function(d){ return {ok: r.ok, d: d}; }); })
+      .then(function(x){ m.textContent = x.ok ? ok(x.d) : ('✗ ' + (x.d.error || 'Fehler')); laden(); })
+      .catch(function(){ m.textContent = '✗ Node nicht erreichbar.'; });
+  }
+  $('seo-speichern').onclick = function(){ senden('', {bing_code: $('seo-bing').value, indexnow: $('seo-indexnow').checked}, function(){ return '✓ Gespeichert.'; }); };
+  $('seo-alle').onclick = function(){ senden('/indexnow', {}, function(d){ return '✓ ' + (d.anzahl || 0) + ' Adressen gemeldet.'; }); };
+  laden();
+})();
+</script>
+
 <div class="set-card" id="shopspiegel">
   <div class="set-head"><h3>Shop-Import</h3></div>
   <div class="set-body">
@@ -2418,7 +2464,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     ['standort', 'Standort',    /^\s*standort/i],
     ['hotspot',  'Hotspot',     /^\s*wlan-hotspot/i],
     ['paypal',   'PayPal',      /^\s*paypal/i],
-    ['shop',     'Shop',        /^\s*shop-import/i],
+    ['shop',     'Shop',        /^\s*(shop-import|suchmaschinen)/i],
     ['konten',   'Konten',      /^\s*konten/i],
     ['ki',       'KI',          /^\s*ki\b/i],
     ['funk',     'Funk',        /^\s*funk\b/i],

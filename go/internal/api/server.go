@@ -374,6 +374,7 @@ func (s *Server) registerRoutes() {
 	{
 		listings.GET("/attrs", s.listingAttrs)        // Eigenschaften je Kategorie (R652)
 		listings.GET("/categories", s.listCategories) // alle im Netz benutzten Kategorien (R608)
+		s.router.GET("/api/v1/seo/datei/:name", s.seoDateiZeigen) // R967: Bing-Bestätigung, IndexNow-Schlüssel
 		listings.GET("/sitemap", s.listingsSitemap)     // R959: für sitemap.xml und die Vorab-Liste
 		listings.GET("", s.listListings)
 		listings.POST("", s.createListing)
@@ -549,7 +550,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R966"
+const NodeRevision = "R967"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).
@@ -959,6 +960,7 @@ func (s *Server) createListing(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
+	s.indexNowAngebot(record.ID) // R967
 	if s.node != nil {
 		if data, err := marshalRecord(record); err == nil {
 			_ = s.node.Publish(c.Request.Context(), p2p.TopicListings, data)
@@ -1108,6 +1110,7 @@ func (s *Server) updateListing(c *gin.Context) {
 		return
 	}
 
+	s.indexNowAngebot(existing.ID) // R967
 	// Update im P2P-Netz publizieren
 	if s.node != nil {
 		if data, err := marshalRecord(existing); err == nil {
@@ -1209,6 +1212,7 @@ func (s *Server) deleteListing(c *gin.Context) {
 		// Lokalen Tombstone mit korrekter (adoptierter) OwnerID + Signatur
 		// ueberschreiben, damit auch der Re-Sync ihn als gueltig akzeptiert.
 		_ = s.store.PutSynced(tombstone)
+		s.indexNowAngebot(tombstone.ID) // R967: gelöschte Seite melden
 		if data, err := marshalRecord(tombstone); err == nil {
 			_ = s.node.Publish(c.Request.Context(), p2p.TopicListings, data)
 		}

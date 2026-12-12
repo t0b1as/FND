@@ -46,6 +46,11 @@ local routes = {
       handler = function() require("pages.seo").sitemap() end },
     { method = "GET",  pattern = "^/robots%.txt$",
       handler = function() require("pages.seo").robots() end },
+    -- R967: Bestätigung für Bing und IndexNow-Schlüssel
+    { method = "GET",  pattern = "^/(BingSiteAuth%.xml)$",
+      handler = function(c) require("pages.seo").datei(c[1]) end },
+    { method = "GET",  pattern = "^/(%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%.txt)$",
+      handler = function(c) require("pages.seo").datei(c[1]) end },
 
     -- Startseite
     { method = "GET",  pattern = "^/$",

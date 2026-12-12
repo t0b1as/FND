@@ -56,6 +56,20 @@ function _M.sitemap()
     ngx.print(letzte_gute)
 end
 
+-- R967: /BingSiteAuth.xml und /<IndexNow-Schlüssel>.txt
+function _M.datei(name)
+    local d = render.api_get("/v1/seo/datei/" .. ngx.escape_uri(tostring(name or "")))
+    if not (d and type(d.inhalt) == "string") then
+        ngx.status = 404
+        ngx.header["Content-Type"] = "text/plain; charset=utf-8"
+        ngx.print("nicht gefunden\n")
+        return
+    end
+    ngx.header["Content-Type"] = d.typ or "text/plain; charset=utf-8"
+    ngx.header["Cache-Control"] = "no-cache"
+    ngx.print(d.inhalt)
+end
+
 function _M.robots()
     ngx.header["Content-Type"] = "text/plain; charset=utf-8"
     ngx.header["Cache-Control"] = "public, max-age=86400"

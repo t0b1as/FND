@@ -51,6 +51,9 @@ func (s *Server) registerAdminRoutes() {
 		g.GET("/konten", s.adminKonten)                                // R930: Konten auf diesem Node
 		g.POST("/paypal", s.paypalSpeichern)                           // R922
 		g.POST("/paypal/versand", s.paypalVersandSetzen)               // R922
+		g.GET("/seo", s.seoZeigen) // R967: Suchmaschinen (Bing-Bestätigung, IndexNow)
+		g.POST("/seo", s.seoSpeichern)
+		g.POST("/seo/indexnow", s.seoAllesMelden)
 		g.GET("/shopspiegel", s.shopSpiegelZeigen)                     // R959: eigener Webshop im Marktplatz
 		g.POST("/shopspiegel", s.shopSpiegelSpeichern)
 		g.POST("/shopspiegel/abgleich", s.shopSpiegelJetzt)

@@ -885,6 +885,7 @@ func (s *Server) shopSpiegelAnlegen(ctx context.Context, body map[string]any, id
 			_ = s.node.Publish(ctx, p2p.TopicListings, data)
 		}
 	}
+	s.indexNowAngebot(rec.ID) // R967
 	return rec, nil
 }
 
@@ -909,6 +910,7 @@ func (s *Server) shopSpiegelAendern(ctx context.Context, rec *storage.Record, bo
 	if err := s.store.Put(rec); err != nil {
 		return err
 	}
+	s.indexNowAngebot(rec.ID) // R967
 	if s.node != nil {
 		if data, err := marshalRecord(rec); err == nil {
 			_ = s.node.Publish(ctx, p2p.TopicListings, data)
@@ -953,6 +955,7 @@ func (s *Server) shopSpiegelLoeschenMit(rec *storage.Record, bilderWeg bool) err
 			tomb.Signature = sig
 		}
 		_ = s.store.PutSynced(tomb)
+		s.indexNowAngebot(rec.ID) // R967
 		if data, err := marshalRecord(tomb); err == nil {
 			_ = s.node.Publish(context.Background(), p2p.TopicListings, data)
 		}
