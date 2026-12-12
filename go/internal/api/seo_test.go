@@ -52,6 +52,9 @@ func TestSeoR967(t *testing.T) {
 	if c != 200 || inhalt != "<?xml version=\"1.0\"?>\n<users>\n\t<user>35511269D96A9EB8E4DB13DA59B8658F</user>\n</users>\n" {
 		t.Fatalf("%d %q", c, inhalt)
 	}
+	if c, inhalt := hole("msvalidate"); c != 200 || inhalt != "35511269D96A9EB8E4DB13DA59B8658F" {
+		t.Fatal("Meta-Tag-Code", c, inhalt)
+	}
 	// IndexNow-Schlüssel: entsteht einmal, bleibt, ist unter <Schlüssel>.txt abrufbar
 	key := s.seoSchluessel()
 	if !seoKeyRe.MatchString(key) || s.seoSchluessel() != key {

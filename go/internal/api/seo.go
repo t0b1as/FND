@@ -117,6 +117,8 @@ func (s *Server) seoDateiZeigen(c *gin.Context) {
 	d := s.seoLesen()
 	seoMu.Unlock()
 	switch {
+	case name == "msvalidate" && seoBingCodeRe.MatchString(d.BingCode): // R969: für das Meta-Tag im Seitenkopf
+		c.JSON(http.StatusOK, gin.H{"typ": "text/plain; charset=utf-8", "inhalt": strings.ToUpper(d.BingCode)})
 	case name == "BingSiteAuth.xml" && seoBingCodeRe.MatchString(d.BingCode):
 		c.JSON(http.StatusOK, gin.H{"typ": "application/xml; charset=utf-8",
 			"inhalt": "<?xml version=\"1.0\"?>\n<users>\n\t<user>" + strings.ToUpper(d.BingCode) + "</user>\n</users>\n"})

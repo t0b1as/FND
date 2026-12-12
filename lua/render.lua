@@ -256,6 +256,18 @@ local function vorschau_html()
             table.insert(h, '<script type="application/ld+json">' .. j:gsub("</", "<\\/") .. '</script>')
         end
     end
+    -- R969: Bing-Bestätigung zusätzlich als Meta-Tag (Alternative zur Datei
+    -- /BingSiteAuth.xml). Der Code kommt aus den Einstellungen; je Worker
+    -- höchstens einmal pro Minute nachgefragt.
+    local jetzt = ngx.now()
+    if not _M._bing_zeit or jetzt - _M._bing_zeit > 60 then
+        _M._bing_zeit = jetzt
+        local bd = _M.api_get("/v1/seo/datei/msvalidate")
+        _M._bing_code = (bd and type(bd.inhalt) == "string" and bd.inhalt:match("^%x+$")) and bd.inhalt or nil
+    end
+    if _M._bing_code then
+        table.insert(h, '<meta name="msvalidate.01" content="' .. _M._bing_code .. '">')
+    end
     if v.noindex then
         table.insert(h, '<meta name="robots" content="noindex">')
     end

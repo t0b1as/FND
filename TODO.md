@@ -33,6 +33,7 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R969:** Bing-Bestätigung zusätzlich als Meta-Tag `msvalidate.01` im Kopf jeder Seite (render.lua, Code aus den Einstellungen, 60 s zwischengespeichert).
 - [x] **R968:** Fix R967: `/api/v1/seo/datei/…` stand nicht in der Liste der ohne Anmeldung lesbaren Pfade (login_gate.go) → /BingSiteAuth.xml und der IndexNow-Schlüssel gaben 404. Merke: neue öffentliche API-Pfade dort eintragen.
 - [x] **R967:** Suchmaschinen: `/BingSiteAuth.xml` (Code in Einstellungen → Shop → Suchmaschinen) und IndexNow (`internal/api/seo.go`): Schlüssel unter `/<Schlüssel>.txt`, eigene neue/geänderte/gelöschte Angebote werden gesammelt (45 s) an api.indexnow.org gemeldet; Knopf „Alle Angebote jetzt melden“. Nur mit öffentlicher https-Adresse.
 - [x] **R966:** sitemap.xml: Antwortet der Node nicht rechtzeitig (3 s), kam bisher eine gültige Sitemap OHNE Angebote (253 Bytes, im Protokoll vom 11.12. zu sehen). Jetzt: letzte vollständige Fassung bzw. 503 + Retry-After; Cache 10 min statt 1 h.
