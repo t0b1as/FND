@@ -24,7 +24,7 @@ return function()
 
     ngx.print(string.format([[
 <div class="home-hero home-hero-slim">
-  <p class="home-sub">%s</p>
+  <h1 class="home-sub" style="font-weight:400;letter-spacing:normal;line-height:1.5">%s</h1>
 </div>
 
 <a href="/start" id="start-card" class="start-card" style="display:none">

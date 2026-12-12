@@ -33,6 +33,8 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R971:** Bing-Prüfung „Title too short“/„H1 tag missing“: längere Seitentitel (Start, Markt, Angebot) und je eine `<h1>` auf Startseite, Marktplatz und Angebotsseite (dort stand der Titel bisher gar nicht im Seitentext).
+- [x] **R970:** Suchmaschinen: `noindex` auf allen Seiten außer `/`, `/listings`, `/listings/<id>` (render.lua). Bingbot hatte /wallet, /energy, /topology, /ki, /peers … abgerufen – inhaltsarme Werkzeugseiten.
 - [x] **R969:** Bing-Bestätigung zusätzlich als Meta-Tag `msvalidate.01` im Kopf jeder Seite (render.lua, Code aus den Einstellungen, 60 s zwischengespeichert).
 - [x] **R968:** Fix R967: `/api/v1/seo/datei/…` stand nicht in der Liste der ohne Anmeldung lesbaren Pfade (login_gate.go) → /BingSiteAuth.xml und der IndexNow-Schlüssel gaben 404. Merke: neue öffentliche API-Pfade dort eintragen.
 - [x] **R967:** Suchmaschinen: `/BingSiteAuth.xml` (Code in Einstellungen → Shop → Suchmaschinen) und IndexNow (`internal/api/seo.go`): Schlüssel unter `/<Schlüssel>.txt`, eigene neue/geänderte/gelöschte Angebote werden gesammelt (45 s) an api.indexnow.org gemeldet; Knopf „Alle Angebote jetzt melden“. Nur mit öffentlicher https-Adresse.

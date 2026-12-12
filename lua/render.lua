@@ -268,7 +268,15 @@ local function vorschau_html()
     if _M._bing_code then
         table.insert(h, '<meta name="msvalidate.01" content="' .. _M._bing_code .. '">')
     end
-    if v.noindex then
+    -- R970: In den Suchindex gehören nur Startseite, Marktplatz und die
+    -- einzelnen Angebote. Die übrigen Seiten (Wallet, Energie, Topologie, KI,
+    -- Funk …) sind Werkzeuge für angemeldete Nutzer – ohne Anmeldung fast
+    -- leer. Suchmaschinen haben sie trotzdem abgerufen und werten eine Domain
+    -- mit vielen inhaltsarmen Seiten ab.
+    local pfad = ngx.var.uri or "/"
+    local oeffentlich = pfad == "/" or pfad == "/listings" or
+        (pfad:match("^/listings/[^/]+$") ~= nil and pfad ~= "/listings/new")
+    if v.noindex or not oeffentlich then
         table.insert(h, '<meta name="robots" content="noindex">')
     end
     if v.preis then
@@ -341,7 +349,12 @@ function _M.header(title_key, active)
     -- jede Seite nur „FUNDUS“ – für Suchmaschinen sahen alle Angebote gleich aus.
     local seitentitel = t("nav.brand")
     if _vorschau and type(_vorschau.titel) == "string" and _vorschau.titel ~= "" then
-        seitentitel = _M.html_escape(_vorschau.titel) .. " – " .. t("nav.brand")
+        -- R971: „… – FUNDUS“ war Suchmaschinen bei kurzen Angebotstiteln zu knapp.
+        seitentitel = _M.html_escape(_vorschau.titel) .. " – " .. t("nav.brand") .. " Marktplatz"
+    elseif uri == "/" then
+        seitentitel = "FUNDUS – Marktplatz im Netz der Nachbarn: kaufen, verkaufen, teilen"
+    elseif uri == "/listings" then
+        seitentitel = "Marktplatz – Angebote kaufen und verkaufen, direkt zwischen Menschen – FUNDUS"
     end
 
     ngx.print(string.format([[

@@ -409,6 +409,9 @@ return function(captures)
             render.html_escape(data.shop_url) .. '" target="_blank" rel="noopener">zur Produktseite</a></div>'
     end
 
+    -- R971: Der Titel stand nur im Browser-Reiter, nicht auf der Seite.
+    ngx.print('<h1 class="listing-titel" style="font-size:1.4rem;margin:0 0 12px;overflow-wrap:anywhere">' ..
+        render.html_escape(tostring(data.title or "Angebot")) .. '</h1>')
     ngx.print(string.format([[
 <div class="listing-detail">
   %s

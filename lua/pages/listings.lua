@@ -26,6 +26,8 @@ return function()
     -- string.format folgt: Prozentzeichen verdoppeln.
     vorab = vorab:gsub("%%", "%%%%")
 
+    -- R971: Hauptüberschrift (Suchmaschinen erwarten genau eine je Seite)
+    ngx.print('<h1 style="font-size:1.15rem;margin:0 0 10px">Marktplatz – Angebote aus dem Netz der Nachbarn</h1>')
     ngx.print('<div class="top-bar"><a href="/listings/new" class="btn">' .. t("listing.new") .. '</a><div id="filter-mount"></div></div>')
     -- R657: EIGENER Behälter außerhalb der Filterleiste. Die wird bei jedem
     -- Zeichnen der Ergebnisse komplett neu gebaut – ein Behälter darin wäre
