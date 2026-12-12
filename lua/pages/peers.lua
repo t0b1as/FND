@@ -52,12 +52,12 @@ return function()
                     -- Erreichbar (selbes Netz): direkter Link + Tunnel-Link als Alternative.
                     ngx.print("<li><a href='http://" .. pd.ipv4 .. "/' target='_blank' rel='noopener' " ..
                         "style='text-decoration:none'>🔗 <code>" .. pd.ipv4 .. "</code></a> " ..
-                        "<a href='/api/v1/remote/enter/" .. pd.id .. "' " ..
+                        "<a rel='nofollow' href='/api/v1/remote/enter/" .. pd.id .. "' " ..
                         "style='text-decoration:none;margin-left:8px' title='" .. t("peers.via_tunnel") .. "'>🌐</a> " ..
                         "<span class='meta' style='font-size:11px'><code>" .. shortId .. "</code></span></li>")
                 else
                     -- Keine direkte IP (z.B. Gastnetz): nur über den P2P-Tunnel erreichbar.
-                    ngx.print("<li><a href='/api/v1/remote/enter/" .. pd.id .. "' " ..
+                    ngx.print("<li><a rel='nofollow' href='/api/v1/remote/enter/" .. pd.id .. "' " ..
                         "style='text-decoration:none'>🌐 " .. t("peers.via_tunnel") .. "</a> " ..
                         "<span class='meta' style='font-size:11px'><code>" .. shortId .. "</code></span></li>")
                 end

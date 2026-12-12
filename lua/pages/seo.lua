@@ -18,6 +18,9 @@ end
 local letzte_gute
 
 function _M.sitemap()
+    -- R972: Die Sitemap ist ein Wegweiser, kein Suchergebnis – Google zeigte
+    -- sie als einzigen Treffer der Domain. Gelesen wird sie trotzdem.
+    ngx.header["X-Robots-Tag"] = "noindex"
     local d = render.api_get("/v1/listings/sitemap")
     if not (d and type(d.angebote) == "table") then
         if letzte_gute then
@@ -66,6 +69,7 @@ function _M.datei(name)
         return
     end
     ngx.header["Content-Type"] = d.typ or "text/plain; charset=utf-8"
+    ngx.header["X-Robots-Tag"] = "noindex"
     ngx.header["Cache-Control"] = "no-cache"
     ngx.print(d.inhalt)
 end

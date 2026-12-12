@@ -414,9 +414,9 @@ function renderResultsPage() {
         if (gross) {
             const q = _sharpReady[gross] ? gross : (it.thumbnail || gross);
             const w = (!_sharpReady[gross] && it.thumbnail) ? (' data-hq="' + gross + '"') : '';
-            thumb = '<img src="' + q + '"' + w + ' class="hit-thumb" loading="lazy" alt="">';
+            thumb = '<img src="' + q + '"' + w + ' class="hit-thumb" loading="lazy" alt="' + esc(it.title || '') + '">';
         } else if (it.thumbnail) {
-            thumb = '<img src="' + it.thumbnail + '" class="hit-thumb" loading="lazy" alt="">';
+            thumb = '<img src="' + it.thumbnail + '" class="hit-thumb" loading="lazy" alt="' + esc(it.title || '') + '">';
         } else {
             thumb = '<div class="hit-thumb hit-thumb-ph">🎬</div>';
         }
@@ -545,9 +545,9 @@ function renderHitCard(it){
     if (big) {
         const quelle = _sharpReady[big] ? big : (it.thumbnail || big);
         const warte = (!_sharpReady[big] && it.thumbnail) ? (' data-hq="' + big + '"') : '';
-        img = '<img src="' + quelle + '"' + warte + ' loading="lazy" alt="">';
+        img = '<img src="' + quelle + '"' + warte + ' loading="lazy" alt="' + esc(it.title || '') + '">';
     } else if (it.thumbnail) {
-        img = '<img src="' + it.thumbnail + '" loading="lazy" alt="">';
+        img = '<img src="' + it.thumbnail + '" loading="lazy" alt="' + esc(it.title || '') + '">';
     } else {
         img = '<div class="hc-ph">' + ((window.FUNDUS_ICONS || {}).listings || '') + '</div>';
     }

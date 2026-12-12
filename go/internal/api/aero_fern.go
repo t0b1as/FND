@@ -44,6 +44,7 @@ type flugFernAnfrage struct {
 	Von      string `json:"von,omitempty"`
 	Bis      string `json:"bis,omitempty"`
 	Datei    string `json:"datei,omitempty"`
+	Nr       string `json:"nr,omitempty"` // R975: Flugnummer
 }
 
 type flugFernAntwort struct {
@@ -103,6 +104,11 @@ func (a flugFernAnfrage) pfad() (string, bool) {
 			return "", false
 		}
 		return "/api/v1/aeronautik/aufzeichnung/spur?" + url.Values{"tag": {a.Tag}, "von": {a.Von}, "bis": {a.Bis}}.Encode(), true
+	case "flug":
+		if a.Nr != "" && !reFlugNr.MatchString(a.Nr) {
+			return "", false
+		}
+		return "/api/v1/aeronautik/aufzeichnung/flug?" + url.Values{"nr": {a.Nr}}.Encode(), true
 	case "typbild":
 		if !reTypBildDatei.MatchString(a.Datei) {
 			return "", false
@@ -140,6 +146,8 @@ func (s *Server) flugFernBearbeiten(peerID string, data []byte) []byte {
 		s.quartettTypen(c)
 	case "spur":
 		s.flugSpur(c)
+	case "flug":
+		s.flugNachNummer(c)
 	case "typbild":
 		c.Params = gin.Params{{Key: "datei", Value: a.Datei}}
 		s.typBildAusliefern(c)

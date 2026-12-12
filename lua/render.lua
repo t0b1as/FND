@@ -350,11 +350,13 @@ function _M.header(title_key, active)
     local seitentitel = t("nav.brand")
     if _vorschau and type(_vorschau.titel) == "string" and _vorschau.titel ~= "" then
         -- R971: „… – FUNDUS“ war Suchmaschinen bei kurzen Angebotstiteln zu knapp.
-        seitentitel = _M.html_escape(_vorschau.titel) .. " – " .. t("nav.brand") .. " Marktplatz"
+        -- R973: … und bei langen zu lang (Bing: höchstens rund 70 Zeichen).
+        local n = select(2, _vorschau.titel:gsub("[^\128-\191]", ""))
+        seitentitel = _M.html_escape(_vorschau.titel) .. " – " .. t("nav.brand") .. (n <= 45 and " Marktplatz" or "")
     elseif uri == "/" then
-        seitentitel = "FUNDUS – Marktplatz im Netz der Nachbarn: kaufen, verkaufen, teilen"
+        seitentitel = "FUNDUS – Marktplatz im Netz der Nachbarn: kaufen und verkaufen"
     elseif uri == "/listings" then
-        seitentitel = "Marktplatz – Angebote kaufen und verkaufen, direkt zwischen Menschen – FUNDUS"
+        seitentitel = "Marktplatz – Angebote kaufen und verkaufen – FUNDUS"
     end
 
     ngx.print(string.format([[

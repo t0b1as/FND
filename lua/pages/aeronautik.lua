@@ -60,6 +60,12 @@ return function()
 .ae-werkzeuge button.aktiv { border-color:#5ec8ff; color:#5ec8ff; }
 .ae-werkzeuge .rec { color:#ff5a5a; }
 .ae-panel { margin:0 0 12px; }
+.ae-fn-liste { max-height:38vh; overflow-y:auto; margin-top:6px; }
+.ae-fn-zeile { display:flex; gap:10px; align-items:center; padding:5px 6px; border-radius:6px; font-size:13px; cursor:pointer; }
+.ae-fn-zeile:hover, .ae-fn-zeile.fest { background:rgba(94,200,255,.12); }
+.ae-fn-zeile .punkt { width:11px; height:11px; border-radius:50%; flex:none; }
+.ae-fn-zeile .zeit { min-width:150px; font-variant-numeric:tabular-nums; }
+.ae-fn-zeile .neben { color:var(--muted); }
 .ae-panel .zeile { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:13.5px; }
 .ae-panel select, .ae-panel input[type=date], .ae-panel input[type=number] { padding:6px 8px; border-radius:8px; font-size:14px; }
 .ae-wg-regler { flex:1; min-width:180px; }
@@ -130,6 +136,7 @@ return function()
 <div class="ae-werkzeuge">
   <button type="button" id="ae-w-auf">⏺ Aufzeichnung</button>
   <button type="button" id="ae-w-wieder">▶ Wiedergabe</button>
+  <button type="button" id="ae-w-nummer">🔎 Flugnummer</button>
   <button type="button" id="ae-w-quartett">🃏 Flugquartett</button>
   <span class="ae-hinweis" id="ae-w-status"></span>
 </div>
@@ -160,6 +167,17 @@ return function()
     <button type="button" class="btn-sm" id="ae-wg-live">Zurück zu Live</button></div>
   <div class="zeile"><span class="ae-wg-zeit" id="ae-wg-zeit">--:--</span><input type="range" class="ae-wg-regler" id="ae-wg-regler" min="0" max="1439" step="1" value="0"></div>
   <div class="ae-hinweis" id="ae-wg-hinweis"></div>
+</div>
+<div id="ae-p-nummer" class="ae-karte ae-panel" style="display:none">
+  <h3>Flugnummer</h3>
+  <div class="ae-hinweis" style="margin-bottom:6px">Zeigt alle aufgezeichneten Flüge einer Flugnummer übereinander auf der Karte – so sieht man, wie sich Route, Höhe und Zeiten von Tag zu Tag unterscheiden. Grundlage sind die Spuren der Aufzeichnung.</div>
+  <div class="zeile"><input id="ae-fn-nr" list="ae-fn-auswahl" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="z. B. DLH400" style="width:150px;text-transform:uppercase">
+    <datalist id="ae-fn-auswahl"></datalist>
+    <button type="button" class="btn-sm" id="ae-fn-zeigen">Anzeigen</button>
+    <button type="button" class="btn-sm" id="ae-fn-weg" style="display:none">Von der Karte nehmen</button>
+    <label style="font-size:13px"><input type="checkbox" id="ae-fn-live" checked> Live-Flugzeuge einblenden</label></div>
+  <div class="ae-hinweis" id="ae-fn-hinweis"></div>
+  <div id="ae-fn-liste" class="ae-fn-liste"></div>
 </div>
 <div id="ae-p-quartett" class="ae-karte ae-panel" style="display:none">
   <h3>Flugquartett</h3>
@@ -208,6 +226,7 @@ return function()
 <script>
 (function(){
   var $ = function(id){ return document.getElementById(id); };
+  var fnLiveAus = false; // R975
   var karte = null, marker = {}, spuren = {}, gewaehlt = null, letzte = null, listeAlt = '', detailAlt = '';
   var haus = null, empfMarke = null, ringe = [], ringMitte = '', zentriert = false;
   function ringeUm(m){
@@ -617,7 +636,7 @@ return function()
   }
 
   function laden(){
-    if (ansicht !== 'flug' || wg) { setTimeout(laden, 1000); return; } // R859: andere Ansicht · R877: Wiedergabe läuft
+    if (ansicht !== 'flug' || wg || fnLiveAus) { setTimeout(laden, 1000); return; } // R859: andere Ansicht · R877: Wiedergabe läuft · R975: Live ausgeblendet
     fetch('/api/v1/aeronautik/live', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(d){
       if (ansicht !== 'flug') return; // inzwischen andere Ansicht
       if (d.quelle === 'keine') {
@@ -633,7 +652,7 @@ return function()
   function tagText(t){ return t.slice(6, 8) + '.' + t.slice(4, 6) + '.' + t.slice(0, 4); }
   function tagStart(t){ return new Date(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8)).getTime() / 1000; }
   function panel(name){
-    ['auf', 'wieder', 'quartett'].forEach(function(n){
+    ['auf', 'wieder', 'nummer', 'quartett'].forEach(function(n){
       var offen = n === name && $('ae-p-' + n).style.display === 'none';
       $('ae-p-' + n).style.display = offen ? '' : 'none';
       $('ae-w-' + n).classList.toggle('aktiv', offen);
@@ -683,6 +702,7 @@ return function()
   $('ae-w-auf').onclick = function(){ panel('auf'); };
   $('ae-w-wieder').onclick = function(){ panel('wieder'); };
   $('ae-w-quartett').onclick = function(){ panel('quartett'); };
+  $('ae-w-nummer').onclick = function(){ panel('nummer'); fnNummernLaden(); };
   $('ae-auf-speichern').onclick = function(){
     var n = function(id){ return +$(id).value; };
     var e = { aktiv: $('ae-auf-an').checked, spuren: $('ae-auf-spuren').checked, spur_takt: n('ae-auf-takt'), tage_behalten: n('ae-auf-tage') || 30,
@@ -787,6 +807,99 @@ return function()
     }
     wgBild();
   }, 250);
+
+  // ── R975: Flugnummer – alle aufgezeichneten Flüge übereinander ───────────
+  function fnLiveWeg(){
+    if (!karte) return;
+    Object.keys(marker).forEach(function(h){ karte.removeLayer(marker[h]); karte.removeLayer(spuren[h]); delete marker[h]; delete spuren[h]; });
+    listeAlt = ''; gewaehlt = null;
+  }
+  var fn = { linien: [], fluege: [], fest: -1, geladen: false };
+  function fnNummernLaden(){
+    if (fn.geladen) return;
+    fn.geladen = true;
+    fetch('/api/v1/aeronautik/aufzeichnung/flug', { credentials: 'same-origin' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      var l = (d && d.nummern) || [];
+      $('ae-fn-auswahl').innerHTML = l.map(function(e){
+        return '<option value="' + esc(e.nr) + '" label="' + esc(e.tage + (e.tage === 1 ? ' Tag' : ' Tage') + (e.route ? ' · ' + e.route : '')) + '">'; }).join('');
+      if (!$('ae-fn-hinweis').textContent) $('ae-fn-hinweis').textContent = l.length ? l.length + ' Flugnummern in den aufgezeichneten Spuren.' :
+        'Noch keine Spuren aufgezeichnet – unter „Aufzeichnung“ die Spuren einschalten.';
+    }).catch(function(){ fn.geladen = false; });
+  }
+  function fnLeeren(){
+    fn.linien.forEach(function(l){ if (karte) karte.removeLayer(l); });
+    fn.linien = []; fn.fluege = []; fn.fest = -1;
+    $('ae-fn-liste').innerHTML = ''; $('ae-fn-weg').style.display = 'none';
+  }
+  // neueste rot, älteste blau
+  function fnFarbe(i, n){ return 'hsl(' + Math.round(n > 1 ? 215 * i / (n - 1) : 0) + ',88%,60%)'; }
+  function fnTag(t){ var d = new Date(t * 1000); return d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' }); }
+  function fnUhr(t){ var d = new Date(t * 1000); return zwei(d.getHours()) + ':' + zwei(d.getMinutes()); }
+  function fnHervor(i){
+    fn.linien.forEach(function(l, j){
+      l.setStyle({ opacity: i < 0 ? .8 : (j === i ? 1 : .12), weight: j === i ? 4 : 2 });
+      if (j === i) l.bringToFront();
+    });
+    document.querySelectorAll('#ae-fn-liste .ae-fn-zeile').forEach(function(z, j){ z.classList.toggle('fest', j === fn.fest); });
+  }
+  function fnWaehlen(i){
+    fn.fest = fn.fest === i ? -1 : i;
+    fnHervor(fn.fest);
+    if (fn.fest >= 0 && karte) karte.fitBounds(fn.linien[i].getBounds(), { padding: [30, 30], maxZoom: 11 });
+  }
+  function fnText(f){
+    var hoch = -1; f.punkte.forEach(function(p){ if (p[3] > hoch) hoch = p[3]; });
+    return { zeit: fnTag(f.start) + ' ' + fnUhr(f.start) + '–' + fnUhr(f.ende),
+      neben: [f.typ, f.kennzeichen, f.route, hoch > 0 ? 'bis ' + zahl(hoch) + ' m' : 'am Boden'].filter(Boolean).join(' · ') };
+  }
+  function fnZeigen(d){
+    fnLeeren();
+    var fl = d.fluege || [];
+    if (!fl.length) { $('ae-fn-hinweis').textContent = 'Für ' + d.nr + ' sind keine Spuren aufgezeichnet.'; return; }
+    if (!karte) { $('ae-fn-hinweis').textContent = 'Die Karte ist noch nicht bereit – bitte gleich noch einmal.'; return; }
+    fn.fluege = fl;
+    var grenzen = null;
+    fl.forEach(function(f, i){
+      var txt = fnText(f);
+      var linie = L.polyline(f.punkte.map(function(p){ return [p[1], p[2]]; }), { color: fnFarbe(i, fl.length), weight: 2, opacity: .8 }).addTo(karte);
+      linie.bindTooltip('<b>' + esc(d.nr) + '</b> ' + esc(txt.zeit) + (txt.neben ? '<br>' + esc(txt.neben) : ''), { sticky: true });
+      linie.on('mouseover', function(){ if (fn.fest < 0) fnHervor(i); });
+      linie.on('mouseout', function(){ if (fn.fest < 0) fnHervor(-1); });
+      linie.on('click', function(){ fnWaehlen(i); });
+      fn.linien.push(linie);
+      grenzen = grenzen ? grenzen.extend(linie.getBounds()) : L.latLngBounds(linie.getBounds().getSouthWest(), linie.getBounds().getNorthEast());
+    });
+    $('ae-fn-liste').innerHTML = fl.map(function(f, i){
+      var txt = fnText(f);
+      return '<div class="ae-fn-zeile" data-i="' + i + '"><span class="punkt" style="background:' + fnFarbe(i, fl.length) + '"></span>' +
+        '<span class="zeit">' + esc(txt.zeit) + '</span><span class="neben">' + esc(txt.neben) + '</span></div>';
+    }).join('');
+    document.querySelectorAll('#ae-fn-liste .ae-fn-zeile').forEach(function(z){
+      var i = +z.dataset.i;
+      z.onmouseenter = function(){ if (fn.fest < 0) fnHervor(i); };
+      z.onmouseleave = function(){ if (fn.fest < 0) fnHervor(-1); };
+      z.onclick = function(){ fnWaehlen(i); };
+    });
+    if (grenzen) karte.fitBounds(grenzen, { padding: [30, 30], maxZoom: 11 });
+    $('ae-fn-weg').style.display = '';
+    $('ae-fn-hinweis').textContent = d.nr + ': ' + fl.length + (fl.length === 1 ? ' Flug' : ' Flüge') + ' an ' + d.tage + (d.tage === 1 ? ' Tag' : ' Tagen') +
+      ' – neueste rot, älteste blau. Zeile oder Linie anklicken hebt einen Flug hervor.' + (d.unvollstaendig ? ' (Nicht alle Tage geladen – zu viele Daten.)' : '');
+  }
+  function fnLaden(){
+    var nr = $('ae-fn-nr').value.toUpperCase().replace(/\s+/g, '');
+    if (!/^[A-Z0-9]{2,8}$/.test(nr)) { $('ae-fn-hinweis').textContent = 'Flugnummer: 2 bis 8 Buchstaben und Ziffern, z. B. DLH400.'; return; }
+    $('ae-fn-nr').value = nr;
+    $('ae-fn-hinweis').textContent = 'Lade ' + nr + ' …';
+    fetch('/api/v1/aeronautik/aufzeichnung/flug?nr=' + encodeURIComponent(nr), { credentials: 'same-origin' })
+      .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+      .then(function(x){ if (!x.ok) { $('ae-fn-hinweis').textContent = x.d.error || 'Fehler beim Laden.'; return; } fnZeigen(x.d); })
+      .catch(function(){ $('ae-fn-hinweis').textContent = 'Node nicht erreichbar.'; });
+  }
+  $('ae-fn-zeigen').onclick = fnLaden;
+  $('ae-fn-nr').onkeydown = function(e){ if (e.key === 'Enter') fnLaden(); };
+  $('ae-fn-nr').onchange = function(){ if (this.value.length >= 3) fnLaden(); };
+  $('ae-fn-weg').onclick = function(){ fnLeeren(); $('ae-fn-hinweis').textContent = ''; };
+  $('ae-fn-live').onchange = function(){ fnLiveAus = !this.checked; if (fnLiveAus) fnLiveWeg(); };
 
   // Flugquartett: Daten vom Node, PDF im Browser (jsPDF erst bei Bedarf laden).
   (function(){ var d = new Date(); $('ae-q-datum').value = d.getFullYear() + '-' + zwei(d.getMonth() + 1) + '-' + zwei(d.getDate()); })();

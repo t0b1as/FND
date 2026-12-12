@@ -174,12 +174,14 @@ return function(captures)
         local thumb = thumbs[i]
         local hash  = hashes[i]
         local src = (type(thumb) == "string" and thumb:match("^data:image/")) and thumb or ""
+        -- R973: Bildbeschreibung für Suchmaschinen und Vorleseprogramme
+        local alt = render.html_escape(tostring(data.title or "Angebot")) .. (i > 1 and (" – Bild " .. i) or "")
         if type(hash) == "string" and hash ~= "" then
             tiles[#tiles+1] = '<div class="media-tile" data-hash="' .. render.html_escape(hash) .. '">' ..
-                '<img src="' .. src .. '" class="listing-photo" alt="" onclick="openLightbox(this.src)">' ..
+                '<img src="' .. src .. '" class="listing-photo" alt="' .. alt .. '" onclick="openLightbox(this.src)">' ..
                 '<span class="photo-loadhint">🔍</span></div>'
         elseif src ~= "" then
-            tiles[#tiles+1] = '<div class="media-tile"><img src="' .. src .. '" class="listing-photo" alt="" onclick="openLightbox(this.src)"></div>'
+            tiles[#tiles+1] = '<div class="media-tile"><img src="' .. src .. '" class="listing-photo" alt="' .. alt .. '" onclick="openLightbox(this.src)"></div>'
         end
     end
     for i, vh in ipairs(videos) do
@@ -353,7 +355,7 @@ return function(captures)
       <button class="btn btn-buy" id="buy-btn" %s onclick="startEscrow('%s','%s','%s')">
         🛒 Jetzt kaufen (Escrow)
       </button>
-      <a href="/api/v1/contracts/preview?listing=%s" target="_blank"
+      <a href="/api/v1/contracts/preview?listing=%s" target="_blank" rel="nofollow"
          class="btn btn-outline btn-contract">
         📄 Kaufvertrag-Vorschau
       </a>
@@ -1338,7 +1340,7 @@ code           { font-family:monospace; font-size:11px; background:var(--bg); co
           var price = it.price_min ? (parseFloat(it.price_min).toFixed(2).replace('.', ',') + ' FND') : '–';
           // Gespeichertes 200-px-Bild als Platzhalter, scharfes vom Node nachladen.
           var big = it.image_hash ? '/api/v1/files/thumb/' + encodeURIComponent(it.image_hash) : '';
-          var img = (it.thumbnail || big) ? '<img src="' + (it.thumbnail || big) + '"' + (it.thumbnail && big ? ' data-hq="' + big + '"' : '') + ' loading="lazy" alt="">' : '<div class="hc-ph"></div>';
+          var img = (it.thumbnail || big) ? '<img src="' + (it.thumbnail || big) + '"' + (it.thumbnail && big ? ' data-hq="' + big + '"' : '') + ' loading="lazy" alt="' + esc(it.title || '') + '">' : '<div class="hc-ph"></div>';
           return '<a class="hit-card" href="/listings/' + it.id + '"><div class="hc-img">' + img + '<span class="hc-price">' + price + '</span></div><div class="hc-title">' + esc(it.title) + '</div><div class="hc-meta">' + (it.distance_km ? it.distance_km + ' km' : '') + '</div></a>';
         }).join('');
         document.getElementById('similar').style.display = '';

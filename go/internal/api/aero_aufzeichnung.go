@@ -953,6 +953,7 @@ func (s *Server) flugSpur(c *gin.Context) {
 func (s *Server) registerFlugdaten(r *gin.Engine) {
 	r.GET("/api/v1/aeronautik/aufzeichnung", s.flugUebersicht)
 	r.GET("/api/v1/aeronautik/aufzeichnung/spur", s.flugSpur)
+	r.GET("/api/v1/aeronautik/aufzeichnung/flug", s.flugNachNummer) // R975: alle Flüge einer Flugnummer
 	r.GET("/api/v1/aeronautik/quartett", s.flugQuartett)
 	r.GET("/api/v1/aeronautik/quartett/typen", s.quartettTypen) // R887
 	r.GET("/api/v1/aeronautik/typbild/kandidaten", s.typBildKandidaten) // R891

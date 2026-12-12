@@ -33,6 +33,11 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R975:** Aeronautik: Werkzeug „Flugnummer“ – alle aufgezeichneten Flüge einer Flugnummer übereinander auf der Karte (`aero_flugnummer.go`, `GET /api/v1/aeronautik/aufzeichnung/flug[?nr=]`, auch über das Netz vom Pi mit Empfänger). Liste der Nummern aus den Tagestabellen, Spuren ausgedünnt (≤ 300 Punkte je Flug), neuer Flug nach 20 min Lücke.
+  - Ideen: Höhenprofil der überlagerten Flüge, Einfärbung nach Höhe, Filter nach Zeitraum/Wochentag.
+- [x] **R974:** Bing-Fehlerliste geklärt: alle 4xx/5xx kamen vom Link „Kaufvertrag-Vorschau“ auf jeder Angebotsseite (`/api/v1/contracts/preview`, nur für Angemeldete → 401; 502 während der Update-Neustarts) und von „Node betreten“ auf /peers. Beide Links tragen jetzt `rel="nofollow"`.
+- [x] **R973:** Bing-Site-Scan: `alt`-Texte an Angebotsbildern (Titel), Seitentitel auf ~70 Zeichen begrenzt. Offen: Ursache der 13 × HTTP 5xx und 34 × 4xx für Bingbot (Protokoll auswerten).
+- [x] **R972:** `X-Robots-Tag: noindex` für sitemap.xml, BingSiteAuth.xml und die IndexNow-Schlüsseldatei (Google zeigte die Sitemap als Treffer).
 - [x] **R971:** Bing-Prüfung „Title too short“/„H1 tag missing“: längere Seitentitel (Start, Markt, Angebot) und je eine `<h1>` auf Startseite, Marktplatz und Angebotsseite (dort stand der Titel bisher gar nicht im Seitentext).
 - [x] **R970:** Suchmaschinen: `noindex` auf allen Seiten außer `/`, `/listings`, `/listings/<id>` (render.lua). Bingbot hatte /wallet, /energy, /topology, /ki, /peers … abgerufen – inhaltsarme Werkzeugseiten.
 - [x] **R969:** Bing-Bestätigung zusätzlich als Meta-Tag `msvalidate.01` im Kopf jeder Seite (render.lua, Code aus den Einstellungen, 60 s zwischengespeichert).
