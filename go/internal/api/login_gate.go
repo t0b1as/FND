@@ -66,6 +66,7 @@ var gateLesenPrefixes = []string{
 	"/api/v1/aeronautik/",
 	"/api/v1/funk/",
 	"/api/v1/feed",
+	"/api/v1/seo/datei", // R968: Bing-Bestätigung und IndexNow-Schlüssel – für Suchmaschinen, also öffentlich
 }
 
 // gateOffenAlle: ohne Anmeldung mit jeder Methode erreichbar.

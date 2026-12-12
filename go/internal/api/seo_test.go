@@ -34,6 +34,10 @@ func TestSeoR967(t *testing.T) {
 		s.router.ServeHTTP(w, r)
 		return w.Code
 	}
+	// R968: Die Dateien sind für Suchmaschinen – ohne Anmeldung abrufbar.
+	if !gateIstLesbar("GET", "/api/v1/seo/datei/BingSiteAuth.xml") || gateIstLesbar("POST", "/api/v1/seo/datei/x") || gateIstLesbar("GET", "/api/v1/admin/seo") {
+		t.Fatal("Anmeldesperre: Bestätigungsdatei muss lesbar sein, sonst nichts")
+	}
 	if c, _ := hole("BingSiteAuth.xml"); c != 404 {
 		t.Fatal("Datei ohne Code", c)
 	}
