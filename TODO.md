@@ -33,6 +33,8 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R976:** Aeronautik/Flugnummer: Spuren nach Höhe eingefärbt (9 Stufen, umschaltbar auf „je Flug“); IATA-Nummer vom Ticket wird ins ICAO-Rufzeichen übersetzt (JU350 → ASL350, Tabelle `flugAirlineICAO`), sonst Vorschläge mit derselben Zahl.
+  - Offen: Flüge mit abweichendem Rufzeichen (ASL35G) finden – z. B. Suche nach Route.
 - [x] **R975:** Aeronautik: Werkzeug „Flugnummer“ – alle aufgezeichneten Flüge einer Flugnummer übereinander auf der Karte (`aero_flugnummer.go`, `GET /api/v1/aeronautik/aufzeichnung/flug[?nr=]`, auch über das Netz vom Pi mit Empfänger). Liste der Nummern aus den Tagestabellen, Spuren ausgedünnt (≤ 300 Punkte je Flug), neuer Flug nach 20 min Lücke.
   - Ideen: Höhenprofil der überlagerten Flüge, Einfärbung nach Höhe, Filter nach Zeitraum/Wochentag.
 - [x] **R974:** Bing-Fehlerliste geklärt: alle 4xx/5xx kamen vom Link „Kaufvertrag-Vorschau“ auf jeder Angebotsseite (`/api/v1/contracts/preview`, nur für Angemeldete → 401; 502 während der Update-Neustarts) und von „Node betreten“ auf /peers. Beide Links tragen jetzt `rel="nofollow"`.

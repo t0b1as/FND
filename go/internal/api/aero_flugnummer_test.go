@@ -108,6 +108,18 @@ func TestFlugNachNummerR975(t *testing.T) {
 	if _, m := hole("?nr=XXX1"); string(m["fluege"]) != "[]" {
 		t.Fatal("unbekannte Nummer", string(m["fluege"]))
 	}
+	// R976: IATA-Nummer vom Ticket → ICAO-Rufzeichen; sonst Vorschläge über die Zahl
+	code, m = hole("?nr=LH400")
+	_ = json.Unmarshal(m["fluege"], &fl)
+	if code != 200 || len(fl) != 3 || string(m["nr"]) != `"DLH400"` || string(m["gesucht"]) != `"LH400"` {
+		t.Fatalf("IATA: %d %d %s %s", code, len(fl), m["nr"], m["gesucht"])
+	}
+	_, m = hole("?nr=ZZ0012")
+	var vor []flugNrEintrag
+	_ = json.Unmarshal(m["vorschlaege"], &vor)
+	if len(vor) != 1 || vor[0].Nr != "EWG12" || string(m["fluege"]) != "[]" {
+		t.Fatalf("Vorschläge %+v", vor)
+	}
 	// Weiterleitung: nur geprüfte Nummern
 	if _, ok := (flugFernAnfrage{Art: "flug", Nr: "DLH400"}).pfad(); !ok {
 		t.Fatal("Fernanfrage abgelehnt")

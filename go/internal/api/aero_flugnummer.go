@@ -31,6 +31,9 @@ import (
 
 var (
 	reFlugNr = regexp.MustCompile(`^[A-Z0-9]{2,8}$`)
+	// IATA-Flugnummer: zwei Zeichen Airline (mindestens ein Buchstabe), dann die Zahl
+	reFlugNrIATA = regexp.MustCompile(`^([A-Z][A-Z0-9]|[0-9][A-Z])0*([1-9][0-9]{0,3}[A-Z]?)$`)
+	reFlugNrZahl = regexp.MustCompile(`^[A-Z0-9]{2,3}?0*([1-9][0-9]{0,3}[A-Z]?)$`)
 
 	flugNrMu    sync.Mutex
 	flugNrListe []flugNrEintrag
@@ -231,6 +234,26 @@ func (s *Server) flugNachNummer(c *gin.Context) {
 		return
 	}
 	tage := index[nr]
+	// R976: Auf dem Ticket steht die IATA-Nummer (JU350), gefunkt wird das
+	// ICAO-Rufzeichen (ASL350). Nichts gefunden → übersetzen bzw. Nummern mit
+	// derselben Zahl vorschlagen.
+	gesucht, vorschlaege := "", []flugNrEintrag{}
+	if len(tage) == 0 {
+		if m := reFlugNrIATA.FindStringSubmatch(nr); m != nil {
+			if icao := flugAirlineICAO[m[1]]; icao != "" && len(index[icao+m[2]]) > 0 {
+				gesucht, nr = nr, icao+m[2]
+				tage = index[nr]
+			}
+		}
+		if m := reFlugNrZahl.FindStringSubmatch(nr); len(tage) == 0 && m != nil {
+			gleich := regexp.MustCompile(`^[A-Z]{3}0*` + m[1] + `$`)
+			for _, e := range liste {
+				if gleich.MatchString(e.Nr) && len(vorschlaege) < 8 {
+					vorschlaege = append(vorschlaege, e)
+				}
+			}
+		}
+	}
 	flugMu.Lock()
 	s.flugSpurenSchreiben() // laufende Minute mitnehmen
 	flugMu.Unlock()
@@ -259,6 +282,22 @@ func (s *Server) flugNachNummer(c *gin.Context) {
 	}
 	sort.Slice(fluege, func(i, j int) bool { return fluege[i].Start > fluege[j].Start })
 	lat, lon := s.marktPosition()
-	c.JSON(http.StatusOK, gin.H{"nr": nr, "fluege": fluege, "tage": len(tage), "unvollstaendig": unvollstaendig,
+	c.JSON(http.StatusOK, gin.H{"nr": nr, "gesucht": gesucht, "vorschlaege": vorschlaege, "fluege": fluege, "tage": len(tage), "unvollstaendig": unvollstaendig,
 		"standort": gin.H{"lat": lat, "lon": lon}, "node": aeroNodeName()})
+}
+
+// flugAirlineICAO: IATA-Kürzel (Ticket) → ICAO-Kürzel (Rufzeichen im Funk).
+// Nur gängige Gesellschaften; was fehlt, fängt der Vorschlag über die Zahl ab.
+var flugAirlineICAO = map[string]string{
+	"LH": "DLH", "EW": "EWG", "4Y": "OCN", "EN": "DLA", "DE": "CFG", "X3": "TUI", "LX": "SWR", "WK": "EDW", "OS": "AUA", "SN": "BEL",
+	"FR": "RYR", "RK": "RUK", "U2": "EZY", "EC": "EJU", "DS": "EZS", "W6": "WZZ", "W4": "WMT", "W9": "WUK", "VY": "VLG", "HV": "TRA", "TO": "TVF",
+	"BA": "BAW", "VS": "VIR", "LS": "EXS", "BY": "TOM", "EI": "EIN", "AF": "AFR", "KL": "KLM", "LG": "LGL", "IB": "IBE", "I2": "IBS", "UX": "AEA",
+	"TP": "TAP", "AZ": "ITY", "SK": "SAS", "AY": "FIN", "FI": "ICE", "BT": "BTI", "LO": "LOT", "OK": "CSA", "QS": "TVS", "RO": "ROT", "FB": "LZB",
+	"JU": "ASL", "OU": "CTN", "A3": "AEE", "TK": "THY", "PC": "PGT", "XQ": "SXS", "VF": "TKJ", "XC": "CAI", "LY": "ELY", "ME": "MEA", "RJ": "RJA",
+	"EK": "UAE", "FZ": "FDB", "QR": "QTR", "EY": "ETD", "G9": "ABY", "SV": "SVA", "XY": "KNE", "GF": "GFA", "WY": "OMA", "KU": "KAC", "J9": "JZR",
+	"MS": "MSR", "SM": "MSC", "AT": "RAM", "TU": "TAR", "ET": "ETH", "SA": "SAA", "HY": "UZB", "KC": "KZR", "J2": "AHY",
+	"AA": "AAL", "UA": "UAL", "DL": "DAL", "AC": "ACA", "WS": "WJA", "B6": "JBU", "AM": "AMX", "LA": "LAN", "AV": "AVA", "CM": "CMP",
+	"SQ": "SIA", "CX": "CPA", "NH": "ANA", "JL": "JAL", "KE": "KAL", "OZ": "AAR", "CA": "CCA", "MU": "CES", "CZ": "CSN", "HU": "CHH",
+	"TG": "THA", "MH": "MAS", "VN": "HVN", "BR": "EVA", "CI": "CAL", "AI": "AIC", "6E": "IGO", "PK": "PIA", "UL": "ALK", "QF": "QFA", "NZ": "ANZ",
+	"5X": "UPS", "FX": "FDX", "CV": "CLX", "QY": "BCS", "3V": "TAY", "TB": "JAF", "OR": "TFL", "6B": "BLX", "D8": "NSZ",
 }

@@ -66,6 +66,9 @@ return function()
 .ae-fn-zeile .punkt { width:11px; height:11px; border-radius:50%; flex:none; }
 .ae-fn-zeile .zeit { min-width:150px; font-variant-numeric:tabular-nums; }
 .ae-fn-zeile .neben { color:var(--muted); }
+.ae-fn-skala { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; color:var(--muted); margin:4px 0; }
+.ae-fn-skala i { display:inline-block; width:18px; height:4px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+.ae-fn-vorschlag { margin-left:6px; padding:2px 9px; border-radius:12px; border:1px solid var(--border); background:none; color:#5ec8ff; cursor:pointer; font-size:12.5px; }
 .ae-panel .zeile { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:13.5px; }
 .ae-panel select, .ae-panel input[type=date], .ae-panel input[type=number] { padding:6px 8px; border-radius:8px; font-size:14px; }
 .ae-wg-regler { flex:1; min-width:180px; }
@@ -175,7 +178,9 @@ return function()
     <datalist id="ae-fn-auswahl"></datalist>
     <button type="button" class="btn-sm" id="ae-fn-zeigen">Anzeigen</button>
     <button type="button" class="btn-sm" id="ae-fn-weg" style="display:none">Von der Karte nehmen</button>
+    <select id="ae-fn-farbe" title="Einfärbung der Spuren"><option value="hoehe">Farbe: Höhe</option><option value="flug">Farbe: je Flug</option></select>
     <label style="font-size:13px"><input type="checkbox" id="ae-fn-live" checked> Live-Flugzeuge einblenden</label></div>
+  <div class="ae-fn-skala" id="ae-fn-skala" style="display:none"></div>
   <div class="ae-hinweis" id="ae-fn-hinweis"></div>
   <div id="ae-fn-liste" class="ae-fn-liste"></div>
 </div>
@@ -829,7 +834,29 @@ return function()
   function fnLeeren(){
     fn.linien.forEach(function(l){ if (karte) karte.removeLayer(l); });
     fn.linien = []; fn.fluege = []; fn.fest = -1;
-    $('ae-fn-liste').innerHTML = ''; $('ae-fn-weg').style.display = 'none';
+    $('ae-fn-liste').innerHTML = ''; $('ae-fn-weg').style.display = 'none'; $('ae-fn-skala').style.display = 'none';
+  }
+  // R976: Höhenstufen (m) – fein gestuft, damit man An- und Abflüge unterscheiden kann
+  var FN_STUFEN = [[0, '#9aa0b4', 'Boden'], [500, '#ff4d6d', '< 500 m'], [1000, '#ff8a3d', '< 1.000 m'], [2000, '#ffc94d', '< 2.000 m'],
+    [3000, '#c8e04a', '< 3.000 m'], [5000, '#3ddc84', '< 5.000 m'], [8000, '#2ec4c4', '< 8.000 m'], [11000, '#5ec8ff', '< 11.000 m'], [1e9, '#a78bfa', 'darüber']];
+  function fnStufe(h){ if (h < 0) return 0; for (var k = 1; k < FN_STUFEN.length; k++) if (h < FN_STUFEN[k][0]) return k; return FN_STUFEN.length - 1; }
+  // Ein Flug als Gruppe: bei „Höhe“ je Abschnitt gleicher Stufe eine Linie (Abschnitte teilen sich den Übergangspunkt).
+  function fnLinie(f, i, n){
+    var stil = { weight: 2, opacity: .8 };
+    if ($('ae-fn-farbe').value !== 'hoehe')
+      return L.featureGroup([L.polyline(f.punkte.map(function(p){ return [p[1], p[2]]; }), Object.assign({ color: fnFarbe(i, n) }, stil))]);
+    var teile = [], lauf = [], stufe = -1;
+    f.punkte.forEach(function(p){
+      var s = fnStufe(p[3]);
+      if (s !== stufe && lauf.length) {
+        lauf.push([p[1], p[2]]);
+        teile.push(L.polyline(lauf, Object.assign({ color: FN_STUFEN[stufe][1] }, stil)));
+        lauf = [];
+      }
+      stufe = s; lauf.push([p[1], p[2]]);
+    });
+    if (lauf.length > 1) teile.push(L.polyline(lauf, Object.assign({ color: FN_STUFEN[stufe][1] }, stil)));
+    return L.featureGroup(teile);
   }
   // neueste rot, älteste blau
   function fnFarbe(i, n){ return 'hsl(' + Math.round(n > 1 ? 215 * i / (n - 1) : 0) + ',88%,60%)'; }
@@ -854,14 +881,23 @@ return function()
   }
   function fnZeigen(d){
     fnLeeren();
+    fn.daten = d;
     var fl = d.fluege || [];
-    if (!fl.length) { $('ae-fn-hinweis').textContent = 'Für ' + d.nr + ' sind keine Spuren aufgezeichnet.'; return; }
+    if (!fl.length) {
+      var v = d.vorschlaege || [];
+      $('ae-fn-hinweis').innerHTML = 'Für ' + esc(d.nr) + ' sind keine Spuren aufgezeichnet.' + (v.length ?
+        ' Im Funk steht das Rufzeichen der Gesellschaft, nicht die Nummer vom Ticket – meinst du' + v.map(function(e){
+          return '<button type="button" class="ae-fn-vorschlag" data-nr="' + esc(e.nr) + '">' + esc(e.nr) + (e.route ? ' · ' + esc(e.route) : '') + '</button>'; }).join('') + ' ?' :
+        ' Im Funk steht das Rufzeichen (z. B. ASL350 statt JU350); manche Flüge senden außerdem ein abweichendes Rufzeichen wie ASL35G.');
+      document.querySelectorAll('#ae-fn-hinweis .ae-fn-vorschlag').forEach(function(b){ b.onclick = function(){ $('ae-fn-nr').value = b.dataset.nr; fnLaden(); }; });
+      return;
+    }
     if (!karte) { $('ae-fn-hinweis').textContent = 'Die Karte ist noch nicht bereit – bitte gleich noch einmal.'; return; }
     fn.fluege = fl;
     var grenzen = null;
     fl.forEach(function(f, i){
       var txt = fnText(f);
-      var linie = L.polyline(f.punkte.map(function(p){ return [p[1], p[2]]; }), { color: fnFarbe(i, fl.length), weight: 2, opacity: .8 }).addTo(karte);
+      var linie = fnLinie(f, i, fl.length).addTo(karte);
       linie.bindTooltip('<b>' + esc(d.nr) + '</b> ' + esc(txt.zeit) + (txt.neben ? '<br>' + esc(txt.neben) : ''), { sticky: true });
       linie.on('mouseover', function(){ if (fn.fest < 0) fnHervor(i); });
       linie.on('mouseout', function(){ if (fn.fest < 0) fnHervor(-1); });
@@ -871,7 +907,7 @@ return function()
     });
     $('ae-fn-liste').innerHTML = fl.map(function(f, i){
       var txt = fnText(f);
-      return '<div class="ae-fn-zeile" data-i="' + i + '"><span class="punkt" style="background:' + fnFarbe(i, fl.length) + '"></span>' +
+      return '<div class="ae-fn-zeile" data-i="' + i + '"><span class="punkt" style="background:' + ($('ae-fn-farbe').value === 'hoehe' ? 'var(--muted)' : fnFarbe(i, fl.length)) + '"></span>' +
         '<span class="zeit">' + esc(txt.zeit) + '</span><span class="neben">' + esc(txt.neben) + '</span></div>';
     }).join('');
     document.querySelectorAll('#ae-fn-liste .ae-fn-zeile').forEach(function(z){
@@ -882,8 +918,13 @@ return function()
     });
     if (grenzen) karte.fitBounds(grenzen, { padding: [30, 30], maxZoom: 11 });
     $('ae-fn-weg').style.display = '';
-    $('ae-fn-hinweis').textContent = d.nr + ': ' + fl.length + (fl.length === 1 ? ' Flug' : ' Flüge') + ' an ' + d.tage + (d.tage === 1 ? ' Tag' : ' Tagen') +
-      ' – neueste rot, älteste blau. Zeile oder Linie anklicken hebt einen Flug hervor.' + (d.unvollstaendig ? ' (Nicht alle Tage geladen – zu viele Daten.)' : '');
+    var nachHoehe = $('ae-fn-farbe').value === 'hoehe';
+    $('ae-fn-skala').style.display = nachHoehe ? '' : 'none';
+    $('ae-fn-skala').innerHTML = FN_STUFEN.map(function(s){ return '<span><i style="background:' + s[1] + '"></i>' + s[2] + '</span>'; }).join('');
+    $('ae-fn-hinweis').textContent = (d.gesucht ? d.gesucht + ' fliegt im Funk als ' + d.nr + '. ' : '') +
+      d.nr + ': ' + fl.length + (fl.length === 1 ? ' Flug' : ' Flüge') + ' an ' + d.tage + (d.tage === 1 ? ' Tag' : ' Tagen') +
+      (nachHoehe ? ' – Farbe nach Höhe.' : ' – neueste rot, älteste blau.') + ' Zeile oder Linie anklicken hebt einen Flug hervor.' +
+      (d.unvollstaendig ? ' (Nicht alle Tage geladen – zu viele Daten.)' : '');
   }
   function fnLaden(){
     var nr = $('ae-fn-nr').value.toUpperCase().replace(/\s+/g, '');
@@ -892,13 +933,14 @@ return function()
     $('ae-fn-hinweis').textContent = 'Lade ' + nr + ' …';
     fetch('/api/v1/aeronautik/aufzeichnung/flug?nr=' + encodeURIComponent(nr), { credentials: 'same-origin' })
       .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
-      .then(function(x){ if (!x.ok) { $('ae-fn-hinweis').textContent = x.d.error || 'Fehler beim Laden.'; return; } fnZeigen(x.d); })
+      .then(function(x){ if (!x.ok) { $('ae-fn-hinweis').textContent = x.d.error || 'Fehler beim Laden.'; return; } if (x.d.gesucht) $('ae-fn-nr').value = x.d.nr; fnZeigen(x.d); })
       .catch(function(){ $('ae-fn-hinweis').textContent = 'Node nicht erreichbar.'; });
   }
   $('ae-fn-zeigen').onclick = fnLaden;
   $('ae-fn-nr').onkeydown = function(e){ if (e.key === 'Enter') fnLaden(); };
   $('ae-fn-nr').onchange = function(){ if (this.value.length >= 3) fnLaden(); };
   $('ae-fn-weg').onclick = function(){ fnLeeren(); $('ae-fn-hinweis').textContent = ''; };
+  $('ae-fn-farbe').onchange = function(){ if (fn.daten && fn.linien.length) fnZeigen(fn.daten); };
   $('ae-fn-live').onchange = function(){ fnLiveAus = !this.checked; if (fnLiveAus) fnLiveWeg(); };
 
   // Flugquartett: Daten vom Node, PDF im Browser (jsPDF erst bei Bedarf laden).
