@@ -33,6 +33,10 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R978:** Aeronautik: „Flugnummer“ heißt jetzt „Flugsuche“; Suche auch nach Strecke (`FRA-BEG`, auch „FRA BEG“, „FRA>BEG“, ICAO-Kürzel): alle Flugnummern, deren Strecke bekannt ist und passt, übereinander. `GET /api/v1/aeronautik/aufzeichnung/flug?route=VON-NACH`; ohne Treffer Gegenrichtung/Nachbarstrecken als Vorschlag.
+  - Grenze: Die Strecke kommt aus den Tagestabellen und nur von Flugzeugen, die an dem Tag genau eine Flugnummer flogen.
+  - Arbeitsumgebung am 15.12. neu aufgebaut (Go 1.26.6 aus GitHub-Quellen, Probebau mit eigener go.mod – proxy.golang.org ist dort nicht erreichbar).
+- [x] **R977:** Aeronautik/Flugnummer: eigene Vorschlagsliste statt `<datalist>` (filtert beim Tippen, übersetzt Ticket-Kürzel, zeigt Lade-/Fehlerzustand); Verzeichnis der Flugnummern wird sofort aus dem Speicher geliefert und im Hintergrund erneuert.
 - [x] **R976:** Aeronautik/Flugnummer: Spuren nach Höhe eingefärbt (9 Stufen, umschaltbar auf „je Flug“); IATA-Nummer vom Ticket wird ins ICAO-Rufzeichen übersetzt (JU350 → ASL350, Tabelle `flugAirlineICAO`), sonst Vorschläge mit derselben Zahl.
   - Offen: Flüge mit abweichendem Rufzeichen (ASL35G) finden – z. B. Suche nach Route.
 - [x] **R975:** Aeronautik: Werkzeug „Flugnummer“ – alle aufgezeichneten Flüge einer Flugnummer übereinander auf der Karte (`aero_flugnummer.go`, `GET /api/v1/aeronautik/aufzeichnung/flug[?nr=]`, auch über das Netz vom Pi mit Empfänger). Liste der Nummern aus den Tagestabellen, Spuren ausgedünnt (≤ 300 Punkte je Flug), neuer Flug nach 20 min Lücke.

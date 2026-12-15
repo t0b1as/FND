@@ -44,7 +44,8 @@ type flugFernAnfrage struct {
 	Von      string `json:"von,omitempty"`
 	Bis      string `json:"bis,omitempty"`
 	Datei    string `json:"datei,omitempty"`
-	Nr       string `json:"nr,omitempty"` // R975: Flugnummer
+	Nr       string `json:"nr,omitempty"`    // R975: Flugnummer
+	Route    string `json:"route,omitempty"` // R978: Strecke VON-NACH
 }
 
 type flugFernAntwort struct {
@@ -105,10 +106,16 @@ func (a flugFernAnfrage) pfad() (string, bool) {
 		}
 		return "/api/v1/aeronautik/aufzeichnung/spur?" + url.Values{"tag": {a.Tag}, "von": {a.Von}, "bis": {a.Bis}}.Encode(), true
 	case "flug":
-		if a.Nr != "" && !reFlugNr.MatchString(a.Nr) {
+		if a.Nr != "" && !reFlugNr.MatchString(a.Nr) || a.Route != "" && flugRouteNorm(a.Route) != a.Route {
 			return "", false
 		}
-		return "/api/v1/aeronautik/aufzeichnung/flug?" + url.Values{"nr": {a.Nr}}.Encode(), true
+		q := url.Values{}
+		if a.Route != "" {
+			q.Set("route", a.Route)
+		} else {
+			q.Set("nr", a.Nr)
+		}
+		return "/api/v1/aeronautik/aufzeichnung/flug?" + q.Encode(), true
 	case "typbild":
 		if !reTypBildDatei.MatchString(a.Datei) {
 			return "", false

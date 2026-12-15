@@ -55,8 +55,12 @@ func TestFlugNachNummerR975(t *testing.T) {
 	}
 	// ccc333 flog an dem Tag auch DLH401 – dessen Zeilen und die ohne Rufzeichen zählen nicht
 	z1 = append(z1, []any{t1 + 20000, "ccc333", 52.0, 8.0, 500, 300, 0, 0, 5, "DLH401"}, []any{t1 + 20001, "ccc333", 52.0, 8.0, 500, 300, 0, 0, 5, ""})
+	for i := 0; i < 30; i++ { // zweite Gesellschaft auf derselben Strecke
+		z1 = append(z1, []any{t1 + 5000 + float64(i*5), "ddd444", 50.2, 8.4 + float64(i)*0.01, 3000 + float64(i*100), 500, 270, 300, 20, "UAL961"})
+	}
 	tag("20261210", map[string]*flugSumme{
-		"aaa111": {Hex: "aaa111", Flug: []string{"DLH400"}, Typ: "Boeing 747-8", Kennzeichen: "D-ABYA", Route: "FRA-JFK"},
+		"aaa111": {Hex: "aaa111", Flug: []string{"DLH400"}, Typ: "Boeing 747-8", Kennzeichen: "D-ABYA", Route: "FRA–JFK"},
+		"ddd444": {Hex: "ddd444", Flug: []string{"UAL961"}, Typ: "Boeing 777", Route: "FRA–JFK"},
 		"bbb222": {Hex: "bbb222", Flug: []string{"EWG12"}},
 		"ccc333": {Hex: "ccc333", Flug: []string{"DLH400", "DLH401"}},
 	}, z1)
@@ -81,7 +85,7 @@ func TestFlugNachNummerR975(t *testing.T) {
 	code, m := hole("")
 	var liste []flugNrEintrag
 	_ = json.Unmarshal(m["nummern"], &liste)
-	if code != 200 || len(liste) != 3 || liste[0].Nr != "DLH400" || liste[0].Tage != 2 || liste[0].Route != "FRA-JFK" {
+	if code != 200 || len(liste) != 4 || liste[0].Nr != "DLH400" || liste[0].Tage != 2 || liste[0].Route != "FRA–JFK" {
 		t.Fatalf("Liste %d %+v", code, liste)
 	}
 	if c, _ := hole("?nr=DL%3CH"); c != 400 {
@@ -102,7 +106,7 @@ func TestFlugNachNummerR975(t *testing.T) {
 	}
 	a := fl[2]
 	if a.Hex != "aaa111" || len(a.Punkte) != flugNrPunkteMax || a.Punkte[0][0] != t1 || a.Punkte[len(a.Punkte)-1][0] != t1+899 ||
-		a.Kennzeichen != "D-ABYA" || a.Route != "FRA-JFK" {
+		a.Kennzeichen != "D-ABYA" || a.Route != "FRA–JFK" || a.Nr != "DLH400" {
 		t.Fatalf("erster %s %d %v", a.Hex, len(a.Punkte), a.Punkte[len(a.Punkte)-1])
 	}
 	if _, m := hole("?nr=XXX1"); string(m["fluege"]) != "[]" {
@@ -119,6 +123,45 @@ func TestFlugNachNummerR975(t *testing.T) {
 	_ = json.Unmarshal(m["vorschlaege"], &vor)
 	if len(vor) != 1 || vor[0].Nr != "EWG12" || string(m["fluege"]) != "[]" {
 		t.Fatalf("Vorschläge %+v", vor)
+	}
+	// R978: Suche nach Strecke – alle Gesellschaften, die sie bedienen
+	_, m = hole("")
+	var rl []flugRouteEintrag
+	_ = json.Unmarshal(m["routen"], &rl)
+	if len(rl) != 1 || rl[0].Route != "FRA-JFK" || rl[0].Nummern != 2 || rl[0].Tage != 3 {
+		t.Fatalf("Strecken %+v", rl)
+	}
+	for _, q := range []string{"FRA-JFK", "fra%20%E2%80%93%20jfk", "FRA%3EJFK", "FRA%20JFK"} {
+		code, m = hole("?route=" + q)
+		_ = json.Unmarshal(m["fluege"], &fl)
+		nrn := map[string]int{}
+		for _, f := range fl {
+			nrn[f.Nr]++
+		}
+		// DLH400: aaa111 an zwei Tagen + ccc333 (flog auch DLH401, zählt mit seinen DLH400-Zeilen); UAL961 einmal
+		if code != 200 || len(fl) != 4 || nrn["DLH400"] != 3 || nrn["UAL961"] != 1 || string(m["route"]) != `"FRA-JFK"` || string(m["nummern"]) != `["DLH400","UAL961"]` {
+			t.Fatalf("Strecke %s: %d %d %v %s", q, code, len(fl), nrn, m["nummern"])
+		}
+	}
+	// unbekannte Strecke: Gegenrichtung/gleicher Flughafen als Vorschlag
+	_, m = hole("?route=JFK-FRA")
+	_ = json.Unmarshal(m["routen_vorschlaege"], &rl)
+	if string(m["fluege"]) != "[]" || len(rl) != 1 || rl[0].Route != "FRA-JFK" {
+		t.Fatalf("Gegenrichtung %+v", rl)
+	}
+	_, m = hole("?route=MUC-JFK")
+	_ = json.Unmarshal(m["routen_vorschlaege"], &rl)
+	if len(rl) != 1 || rl[0].Route != "FRA-JFK" {
+		t.Fatalf("gleicher Zielflughafen %+v", rl)
+	}
+	if c, _ := hole("?route=FRA"); c != 400 {
+		t.Fatal("halbe Strecke angenommen", c)
+	}
+	if _, ok := (flugFernAnfrage{Art: "flug", Route: "FRA-JFK"}).pfad(); !ok {
+		t.Fatal("Fernanfrage Strecke abgelehnt")
+	}
+	if _, ok := (flugFernAnfrage{Art: "flug", Route: "fra jfk"}).pfad(); ok {
+		t.Fatal("Fernanfrage mit ungeprüfter Strecke angenommen")
 	}
 	// Weiterleitung: nur geprüfte Nummern
 	if _, ok := (flugFernAnfrage{Art: "flug", Nr: "DLH400"}).pfad(); !ok {
