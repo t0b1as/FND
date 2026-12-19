@@ -2160,6 +2160,137 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
 </script>
 
 <!-- ── Shop-Import (R959): Produkte eines Webshops als Angebote ── -->
+<div class="set-card" id="diagnose">
+  <div class="set-head"><h3>Diagnose</h3></div>
+  <div class="set-body">
+    <p class="set-hint" style="margin:0 0 10px">Zustand dieses Nodes: Auffälligkeiten, Messwerte der letzten zwei Stunden, Starts und Abstürze, Zugriffe der letzten Stunde. Aktualisiert sich alle 30 Sekunden, solange die Lasche offen ist.</p>
+    <div class="hs-actions" style="margin-bottom:10px"><button type="button" class="btn" id="dg-neu" style="width:auto">Aktualisieren</button> <span class="set-hint" id="dg-stand"></span></div>
+    <div id="dg-hinweise"></div>
+    <div id="dg-kacheln" class="dg-kacheln"></div>
+    <h4 class="dg-h">Verlauf</h4>
+    <div id="dg-verlauf" class="dg-verlauf"></div>
+    <h4 class="dg-h">Starts</h4>
+    <div id="dg-starts" class="dg-tab"></div>
+    <h4 class="dg-h">Zugriffe der letzten Stunde</h4>
+    <div id="dg-zugriffe"></div>
+    <details class="dg-det"><summary>Warnungen und Fehler des Nodes <span id="dg-logzahl"></span></summary><pre id="dg-log" class="dg-pre"></pre></details>
+    <details class="dg-det"><summary>Fehlerprotokoll des Webservers (nginx)</summary><pre id="dg-nginx" class="dg-pre"></pre></details>
+  </div>
+</div>
+<style>
+.dg-h { margin:18px 0 8px; font-size:14px; }
+.dg-hinweis { display:flex; gap:10px; align-items:flex-start; padding:8px 12px; border-radius:8px; margin-bottom:6px; font-size:13.5px; line-height:1.45; background:rgba(255,255,255,.04); }
+.dg-hinweis i { width:10px; height:10px; border-radius:50%; flex:none; margin-top:5px; }
+.dg-hinweis.rot { background:rgba(255,77,109,.12); } .dg-hinweis.rot i { background:#ff4d6d; }
+.dg-hinweis.gelb { background:rgba(255,201,77,.10); } .dg-hinweis.gelb i { background:#ffc94d; }
+.dg-hinweis.gruen i { background:#00e676; }
+.dg-kacheln { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; margin-top:12px; }
+.dg-kachel { border:1px solid var(--border,#2a2f40); border-radius:8px; padding:9px 11px; }
+.dg-kachel b { display:block; font-size:18px; font-variant-numeric:tabular-nums; }
+.dg-kachel span { font-size:12px; color:var(--text-dim,#9aa0b4); }
+.dg-kachel.rot b { color:#ff4d6d; } .dg-kachel.gelb b { color:#ffc94d; }
+.dg-verlauf { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px; }
+.dg-graf { border:1px solid var(--border,#2a2f40); border-radius:8px; padding:8px 10px; }
+.dg-graf div { display:flex; justify-content:space-between; font-size:12px; color:var(--text-dim,#9aa0b4); }
+.dg-graf svg { width:100%; height:54px; display:block; margin-top:4px; }
+.dg-tab { overflow-x:auto; }
+.dg-tab table { border-collapse:collapse; width:100%; font-size:12.5px; }
+.dg-tab th { text-align:left; font-weight:500; color:var(--text-dim,#9aa0b4); padding:4px 10px 4px 0; white-space:nowrap; }
+.dg-tab td { padding:4px 10px 4px 0; border-top:1px solid var(--border,#2a2f40); vertical-align:top; font-variant-numeric:tabular-nums; }
+.dg-tab td.z { text-align:right; } .dg-tab th.z { text-align:right; }
+.dg-tab .schlecht { color:#ff4d6d; } .dg-tab .warn { color:#ffc94d; }
+.dg-det { margin-top:10px; } .dg-det summary { cursor:pointer; font-size:13.5px; }
+.dg-pre { font-size:11.5px; white-space:pre-wrap; word-break:break-word; max-height:320px; overflow:auto; background:rgba(0,0,0,.25); border-radius:8px; padding:10px; margin:8px 0 0; }
+</style>
+<script>
+(function(){
+  function $(i){ return document.getElementById(i); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function zwei(n){ return (n < 10 ? '0' : '') + n; }
+  function uhr(t){ var d = new Date(t * 1000); return zwei(d.getDate()) + '.' + zwei(d.getMonth() + 1) + '. ' + zwei(d.getHours()) + ':' + zwei(d.getMinutes()); }
+  function dauer(s){ if (s < 3600) return Math.round(s / 60) + ' min'; if (s < 172800) return (s / 3600).toFixed(1).replace('.', ',') + ' h'; return Math.round(s / 86400) + ' Tage'; }
+  function kachel(wert, name, stufe){ return '<div class="dg-kachel ' + (stufe || '') + '"><b>' + esc(wert) + '</b><span>' + esc(name) + '</span></div>'; }
+  // kleine Verlaufslinie bzw. Balken
+  function graf(name, werte, einheit, farbe, balken){
+    var w = 240, h = 54, max = 0, min = Infinity, n = werte.length;
+    werte.forEach(function(v){ if (v > max) max = v; if (v < min) min = v; });
+    if (!n) return '';
+    if (balken || min === max) min = 0;
+    var spanne = (max - min) || 1, form = '';
+    if (balken) {
+      var b = w / n;
+      werte.forEach(function(v, i){ var y = h * (v - min) / spanne; if (v > 0) form += '<rect x="' + (i * b).toFixed(1) + '" y="' + (h - Math.max(y, 1)).toFixed(1) + '" width="' + Math.max(b - 1, 1).toFixed(1) + '" height="' + Math.max(y, 1).toFixed(1) + '" fill="' + farbe + '"/>'; });
+    } else {
+      var pts = werte.map(function(v, i){ return (n > 1 ? i * w / (n - 1) : 0).toFixed(1) + ',' + (h - 2 - (h - 4) * (v - min) / spanne).toFixed(1); });
+      form = '<polyline points="' + pts.join(' ') + '" fill="none" stroke="' + farbe + '" stroke-width="1.6"/>';
+    }
+    var letzter = werte[n - 1];
+    return '<div class="dg-graf"><div><span>' + esc(name) + '</span><span>' + esc(Math.round(letzter * 10) / 10 + ' ' + einheit) + ' · Spanne ' + esc(Math.round(min * 10) / 10 + '–' + Math.round(max * 10) / 10) + '</span></div>' +
+      '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true">' + form + '</svg></div>';
+  }
+  function tabelle(kopf, zeilen){
+    if (!zeilen.length) return '<span class="set-hint">–</span>';
+    return '<table><tr>' + kopf.map(function(k){ return '<th' + (k.charAt(0) === '#' ? ' class="z">' + esc(k.slice(1)) : '>' + esc(k)) + '</th>'; }).join('') + '</tr>' + zeilen.join('') + '</table>';
+  }
+  function zeigen(d){
+    var j = d.jetzt || {}, z = d.zugriffe || {}, st = d.strom || {}, pl = d.platte;
+    $('dg-stand').textContent = 'Stand ' + uhr(d.zeit) + ' · ' + (d.revision || '');
+    $('dg-hinweise').innerHTML = (d.hinweise || []).map(function(h){ return '<div class="dg-hinweis ' + esc(h.stufe) + '"><i></i><span>' + esc(h.text) + '</span></div>'; }).join('');
+    $('dg-kacheln').innerHTML =
+      kachel(dauer(d.zeit - d.laeuft_seit), 'läuft seit ' + uhr(d.laeuft_seit)) +
+      kachel(j.speicher_mb >= 0 ? j.speicher_mb + ' MB' : '–', 'Speicher frei', j.speicher_mb >= 0 && j.speicher_mb < 150 ? 'rot' : (j.speicher_mb >= 0 && j.speicher_mb < 400 ? 'gelb' : '')) +
+      kachel(j.node_mb >= 0 ? j.node_mb + ' MB' : '–', 'Speicher des Nodes') +
+      kachel((j.last || 0).toFixed(2).replace('.', ','), 'Last bei ' + d.kerne + ' Kernen', j.last > 2 * d.kerne ? 'rot' : (j.last > d.kerne ? 'gelb' : '')) +
+      kachel(j.temp_c ? j.temp_c.toFixed(0) + ' °C' : '–', 'Temperatur', j.temp_c >= 80 ? 'rot' : (j.temp_c >= 70 ? 'gelb' : '')) +
+      kachel(j.goroutinen, 'Goroutinen') +
+      kachel(j.dateien >= 0 ? j.dateien : '–', 'offene Dateien', j.dateien > 3000 ? 'rot' : '') +
+      kachel(j.peers, 'Peers') +
+      kachel(pl ? String(pl.frei_gb).replace('.', ',') + ' GB' : '–', 'Datenträger frei', pl && pl.frei_prozent < 5 ? 'rot' : (pl && pl.frei_prozent < 15 ? 'gelb' : '')) +
+      kachel(!st.bekannt ? '–' : (st.unterspannung ? 'zu niedrig' : (st.unterspannung_war ? 'war zu niedrig' : 'in Ordnung')), 'Stromversorgung', st.unterspannung || st.unterspannung_war ? 'rot' : '');
+    var p = d.proben || [];
+    function reihe(f){ return p.map(function(x){ return x[f]; }); }
+    $('dg-verlauf').innerHTML = p.length < 2 ? '<span class="set-hint">Noch zu wenige Messwerte – die Reihe beginnt mit dem Start des Nodes.</span>' :
+      graf('Speicher frei', reihe('speicher_mb'), 'MB', '#3ddc84') + graf('Speicher des Nodes', reihe('node_mb'), 'MB', '#5ec8ff') +
+      graf('Last', reihe('last'), '', '#ffc94d') + graf('Temperatur', reihe('temp_c'), '°C', '#ff8a3d') +
+      graf('Goroutinen', reihe('goroutinen'), '', '#a78bfa') + graf('offene Dateien', reihe('dateien'), '', '#2ec4c4') +
+      graf('Anfragen je Minute', z.je_minute || [], '', '#5ec8ff', true) + graf('Serverfehler je Minute', z.fehler_je_minute || [], '', '#ff4d6d', true);
+    var l = (d.laeufe || []).slice(-12).reverse();
+    $('dg-starts').innerHTML = tabelle(['Start', 'Stand', 'Ende des Laufs davor', 'letzte Messung davor'], l.map(function(x){
+      var v = x.letzte_probe;
+      return '<tr><td>' + uhr(x.start) + '</td><td>' + esc(x.revision || '') + '</td><td class="' + (x.vorher_unsauber ? 'schlecht' : '') + '">' +
+        (x.vorher_unsauber ? (x.system_neustart ? 'unsauber – der Pi ist neu gestartet' : 'unsauber – Node-Prozess beendet') : (x.system_neustart ? 'sauber, Pi neu gestartet' : 'sauber')) + '</td><td>' +
+        (v ? uhr(v.t) + ': ' + v.speicher_mb + ' MB frei, Node ' + v.node_mb + ' MB, Last ' + (v.last || 0).toFixed(1).replace('.', ',') + ', ' + (v.temp_c || 0).toFixed(0) + ' °C' : '') + '</td></tr>'; }));
+    var s = z.status || {}, kopf = '';
+    if (z.fehler) kopf = '<div class="dg-hinweis gelb"><i></i><span>' + esc(z.fehler) + '</span></div>';
+    else kopf = '<p class="set-hint" style="margin:0 0 8px">' + (z.anfragen || 0) + ' Anfragen von ' + (z.adressen || 0) + ' Adressen · erfolgreich ' + ((s['2xx'] || 0) + (s['3xx'] || 0)) +
+      ' · abgelehnt/nicht gefunden ' + (s['4xx'] || 0) + ' · Serverfehler ' + (s['5xx'] || 0) + ' · verdächtig ' + (z.verdaechtig || 0) + '</p>';
+    $('dg-zugriffe').innerHTML = kopf +
+      '<div class="dg-tab">' + tabelle(['Adresse', '#Anfragen', '#4xx', '#5xx', '#gedrosselt', '#verdächtig', 'zuletzt', 'Programm'], (z.ips || []).map(function(e){
+        return '<tr><td>' + esc(e.ip) + '</td><td class="z">' + e.anfragen + '</td><td class="z">' + e.fehler_4xx + '</td><td class="z' + (e.fehler_5xx ? ' schlecht' : '') + '">' + e.fehler_5xx +
+          '</td><td class="z' + (e.gedrosselt ? ' warn' : '') + '">' + e.gedrosselt + '</td><td class="z' + (e.verdaechtig ? ' warn' : '') + '">' + e.verdaechtig + '</td><td>' + uhr(e.letzte) + '</td><td>' + esc(e.agent) + '</td></tr>'; })) + '</div>' +
+      '<h4 class="dg-h">Suche nach Schwachstellen</h4><div class="dg-tab">' + tabelle(['Pfad', '#Anzahl'], (z.verdaechtig_pfade || []).map(function(e){ return '<tr><td>' + esc(e.pfad) + '</td><td class="z">' + e.anzahl + '</td></tr>'; })) + '</div>' +
+      '<h4 class="dg-h">Abgewiesen (Anmeldung nötig, gesperrt, gedrosselt)</h4><div class="dg-tab">' + tabelle(['Pfad', '#Status', '#Anzahl'], (z.abgewiesen || []).map(function(e){ return '<tr><td>' + esc(e.pfad) + '</td><td class="z">' + e.status + '</td><td class="z">' + e.anzahl + '</td></tr>'; })) + '</div>' +
+      '<h4 class="dg-h">Letzte Serverfehler</h4><div class="dg-tab">' + tabelle(['Zeit', '#Status', 'Pfad', 'Adresse'], (z.serverfehler || []).slice().reverse().map(function(e){ return '<tr><td>' + uhr(e.t) + '</td><td class="z schlecht">' + e.status + '</td><td>' + esc(e.pfad) + '</td><td>' + esc(e.ip) + '</td></tr>'; })) + '</div>';
+    var lg = d.node_log || [];
+    $('dg-logzahl').textContent = '(' + (d.node_log_anzahl || 0) + ' seit dem Start)';
+    $('dg-log').textContent = lg.length ? lg.slice().reverse().map(function(x){ return uhr(x.t) + '  ' + x.stufe.toUpperCase() + '  ' + x.text; }).join('\n') : 'Keine Warnungen oder Fehler seit dem Start.';
+    $('dg-nginx').textContent = (d.nginx_fehler || []).slice().reverse().join('\n') || 'Keine Einträge (oder Protokoll nicht lesbar).';
+  }
+  var laeuft = false;
+  function laden(){
+    if (laeuft) return; laeuft = true;
+    fetch('/api/v1/admin/diagnose', {credentials:'same-origin'}).then(function(r){ if (!r.ok) throw r.status; return r.json(); })
+      .then(zeigen).catch(function(e){ $('dg-stand').textContent = 'Diagnose nicht abrufbar' + (e ? ' (' + e + ')' : '') + '.'; })
+      .then(function(){ laeuft = false; });
+  }
+  $('dg-neu').onclick = laden;
+  // nur laden, solange die Karte sichtbar ist (Lasche „Diagnose“ offen)
+  setInterval(function(){ var k = $('diagnose'); if (k && k.offsetParent !== null && !document.hidden) laden(); }, 30000);
+  setTimeout(function(){ var k = $('diagnose'); if (k && k.offsetParent !== null) laden(); }, 600);
+  document.addEventListener('click', function(){ setTimeout(function(){ var k = $('diagnose'); if (k && k.offsetParent !== null && !$('dg-kacheln').innerHTML) laden(); }, 150); });
+})();
+</script>
+
 <div class="set-card" id="suchmaschinen">
   <div class="set-head"><h3>Suchmaschinen</h3></div>
   <div class="set-body">
@@ -2460,6 +2591,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
 (function(){
   // Karten nach Überschrift einem Reiter zuordnen (deutsch + englisch).
   var TABS = [
+    ['diagnose', 'Diagnose',    /^\s*diagnose/i],
     ['node',     'Node',        /update|chain|node|profil|profile|revision/i],
     ['standort', 'Standort',    /^\s*standort/i],
     ['hotspot',  'Hotspot',     /^\s*wlan-hotspot/i],

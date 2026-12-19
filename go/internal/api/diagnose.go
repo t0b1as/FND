@@ -1,0 +1,579 @@
+package api
+
+// Diagnose (R979): Was ist mit diesem Node los?
+//
+// Für einen Pi, der im Internet hängt und unruhig läuft: Der Node misst sich
+// alle 30 Sekunden selbst (Last, Speicher, Temperatur, Goroutinen, offene
+// Dateien), merkt sich seine Starts und erkennt, wenn der vorige Lauf nicht
+// sauber endete (Absturz, vom System beendet, Stromausfall) – samt der letzten
+// Messwerte davor. Dazu wertet er das Zugriffsprotokoll von nginx aus: wer
+// fragt wie viel, was schlägt fehl, wer sucht nach Schwachstellen.
+//
+//   GET /api/v1/admin/diagnose   (nur Admin)
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+const (
+	diagTakt        = 30 * time.Second
+	diagProbenMax   = 240 // 2 Stunden im Speicher
+	diagProbenDatei = 30  // die letzten 15 Minuten überleben einen Absturz
+	diagLogBytes    = 6 << 20
+)
+
+var (
+	diagZugriffLog = "/var/log/fundus/nginx-access.log"
+	diagFehlerLog  = "/var/log/fundus/nginx-error.log"
+)
+
+type diagProbe struct {
+	T          int64   `json:"t"`
+	Last       float64 `json:"last"`        // Load (1 min)
+	SpeicherMB int     `json:"speicher_mb"` // frei verfügbar (MemAvailable)
+	SwapMB     int     `json:"swap_mb"`     // belegter Auslagerungsspeicher
+	NodeMB     int     `json:"node_mb"`     // Arbeitsspeicher des Node-Prozesses (RSS)
+	Goroutinen int     `json:"goroutinen"`
+	Dateien    int     `json:"dateien"` // offene Dateien/Verbindungen des Nodes
+	TempC      float64 `json:"temp_c"`
+	Peers      int     `json:"peers"`
+}
+
+type diagLauf struct {
+	Start     int64      `json:"start"`
+	Revision  string     `json:"revision"`
+	Neustart  bool       `json:"system_neustart"` // der Pi selbst war kurz davor gestartet
+	Unsauber  bool       `json:"vorher_unsauber"` // der Lauf davor endete ohne Abmeldung
+	LetzteT   int64      `json:"letzte_messung,omitempty"`
+	LetzteVor *diagProbe `json:"letzte_probe,omitempty"`
+}
+
+type diagDatei struct {
+	Laeuft bool        `json:"laeuft"`
+	Laeufe []diagLauf  `json:"laeufe"`
+	Proben []diagProbe `json:"proben"`
+}
+
+var (
+	diagMu     sync.Mutex
+	diagProben []diagProbe
+	diagLaeufe []diagLauf
+	diagEinmal sync.Once
+)
+
+func (s *Server) diagPfad() string { return filepath.Join(s.cfg.DataDir, "diagnose.json") }
+
+func diagZahl(datei, feld string) int { // "Feld:   123 kB" → 123
+	b, err := os.ReadFile(datei)
+	if err != nil {
+		return -1
+	}
+	for _, z := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(z, feld+":") {
+			f := strings.Fields(z[len(feld)+1:])
+			if len(f) > 0 {
+				n, _ := strconv.Atoi(f[0])
+				return n
+			}
+		}
+	}
+	return -1
+}
+
+func (s *Server) diagMessen() diagProbe {
+	p := diagProbe{T: time.Now().Unix(), Goroutinen: runtime.NumGoroutine(), SpeicherMB: -1, NodeMB: -1, Dateien: -1}
+	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
+		if f := strings.Fields(string(b)); len(f) > 0 {
+			p.Last, _ = strconv.ParseFloat(f[0], 64)
+		}
+	}
+	if n := diagZahl("/proc/meminfo", "MemAvailable"); n >= 0 {
+		p.SpeicherMB = n / 1024
+	}
+	if ges, frei := diagZahl("/proc/meminfo", "SwapTotal"), diagZahl("/proc/meminfo", "SwapFree"); ges > 0 && frei >= 0 {
+		p.SwapMB = (ges - frei) / 1024
+	}
+	if n := diagZahl("/proc/self/status", "VmRSS"); n >= 0 {
+		p.NodeMB = n / 1024
+	}
+	if d, err := os.ReadDir("/proc/self/fd"); err == nil {
+		p.Dateien = len(d)
+	}
+	if b, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			p.TempC = float64(n/100) / 10
+		}
+	}
+	if s.node != nil {
+		p.Peers = len(s.node.Peers())
+	}
+	return p
+}
+
+// diagnoseStarten: beim Start des Servers. Merkt sich den Start, erkennt einen
+// unsauber beendeten Vorlauf und misst von da an regelmäßig.
+func (s *Server) diagnoseStarten() {
+	if s.cfg == nil || s.cfg.DataDir == "" {
+		return
+	}
+	diagEinmal.Do(func() {
+		var d diagDatei
+		if b, err := os.ReadFile(s.diagPfad()); err == nil {
+			_ = json.Unmarshal(b, &d)
+		}
+		lauf := diagLauf{Start: time.Now().Unix(), Revision: NodeRevision, Unsauber: d.Laeuft}
+		if b, err := os.ReadFile("/proc/uptime"); err == nil {
+			if f := strings.Fields(string(b)); len(f) > 0 {
+				sek, _ := strconv.ParseFloat(f[0], 64)
+				lauf.Neustart = sek > 0 && sek < 300
+			}
+		}
+		if n := len(d.Proben); d.Laeuft && n > 0 {
+			letzte := d.Proben[n-1]
+			lauf.LetzteT, lauf.LetzteVor = letzte.T, &letzte
+		}
+		diagMu.Lock()
+		diagLaeufe = append(d.Laeufe, lauf)
+		if len(diagLaeufe) > 40 {
+			diagLaeufe = diagLaeufe[len(diagLaeufe)-40:]
+		}
+		diagMu.Unlock()
+		s.diagSichern(true)
+		go func() {
+			defer func() { _ = recover() }()
+			n := 0
+			for {
+				p := s.diagMessen()
+				diagMu.Lock()
+				diagProben = append(diagProben, p)
+				if len(diagProben) > diagProbenMax {
+					diagProben = diagProben[len(diagProben)-diagProbenMax:]
+				}
+				diagMu.Unlock()
+				if n++; n%2 == 0 { // jede Minute auf die Platte
+					s.diagSichern(true)
+				}
+				time.Sleep(diagTakt)
+			}
+		}()
+	})
+}
+
+func (s *Server) diagSichern(laeuft bool) {
+	if s.cfg == nil || s.cfg.DataDir == "" {
+		return
+	}
+	diagMu.Lock()
+	d := diagDatei{Laeuft: laeuft, Laeufe: diagLaeufe, Proben: diagProben}
+	if len(d.Proben) > diagProbenDatei {
+		d.Proben = d.Proben[len(d.Proben)-diagProbenDatei:]
+	}
+	b, _ := json.Marshal(d)
+	diagMu.Unlock()
+	if len(d.Laeufe) == 0 {
+		return // Diagnose läuft nicht (z. B. im Test)
+	}
+	tmp := s.diagPfad() + ".tmp"
+	if os.WriteFile(tmp, b, 0o600) == nil {
+		_ = os.Rename(tmp, s.diagPfad())
+	}
+}
+
+// ── Zugriffsprotokoll ────────────────────────────────────────────────────────
+
+var (
+	reDiagZeile = regexp.MustCompile(`^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-) "[^"]*" "([^"]*)"`)
+	// Anfragen, die kein Fundus-Nutzer stellt: Suche nach bekannten Lücken fremder Software
+	reDiagVerdacht = regexp.MustCompile(`(?i)(\.php|\.asp|\.jsp|\.cgi|\.env|\.git|\.aws|\.ssh|\.sql|\.bak|wp-|wordpress|phpmyadmin|/cgi-bin|/vendor/|/actuator|/boaform|/hnap1|/solr|/jenkins|/owa/|/autodiscover|etc/passwd|\.\./|%2e%2e|union.+select|<script|/shell|/setup\.|/config\.|xmlrpc|/manager/html|/telescope|/_ignition|/druid|/geoserver)`)
+)
+
+type diagIP struct {
+	IP        string `json:"ip"`
+	Anfragen  int    `json:"anfragen"`
+	Fehler4   int    `json:"fehler_4xx"`
+	Fehler5   int    `json:"fehler_5xx"`
+	Verdacht  int    `json:"verdaechtig"`
+	Gedrosset int    `json:"gedrosselt"` // 429
+	Agent     string `json:"agent"`
+	Letzte    int64  `json:"letzte"`
+}
+
+type diagPfadZahl struct {
+	Pfad   string `json:"pfad"`
+	Anzahl int    `json:"anzahl"`
+	Status int    `json:"status,omitempty"`
+}
+
+type diagFehlerZeile struct {
+	T      int64  `json:"t"`
+	IP     string `json:"ip"`
+	Pfad   string `json:"pfad"`
+	Status int    `json:"status"`
+}
+
+type diagZugriffe struct {
+	Fehler       string            `json:"fehler,omitempty"` // Protokoll nicht lesbar
+	Von          int64             `json:"von"`
+	Bis          int64             `json:"bis"`
+	Anfragen     int               `json:"anfragen"`
+	JeMinute     []int             `json:"je_minute"`        // letzte 60 Minuten
+	FehlerMinute []int             `json:"fehler_je_minute"` // 5xx
+	Status       map[string]int    `json:"status"`
+	Adressen     int               `json:"adressen"`
+	IPs          []diagIP          `json:"ips"`
+	Verdacht     int               `json:"verdaechtig"`
+	VerdachtIPs  int               `json:"verdaechtig_adressen"`
+	VerdachtTop  []diagPfadZahl    `json:"verdaechtig_pfade"`
+	Abgewiesen   []diagPfadZahl    `json:"abgewiesen"`    // 401/403/429 nach Pfad
+	Serverfehler []diagFehlerZeile `json:"serverfehler"`  // letzte 5xx
+	KeineAntwort int               `json:"keine_antwort"` // 502/504: Node antwortete nicht
+}
+
+func diagPfadKurz(p string) string {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	if len(p) > 90 {
+		p = p[:90] + "…"
+	}
+	return p
+}
+
+// diagZugriffeLesen wertet das Ende des Zugriffsprotokolls aus (letzte Stunde).
+func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
+	z := diagZugriffe{JeMinute: make([]int, 60), FehlerMinute: make([]int, 60), Status: map[string]int{}}
+	f, err := os.Open(pfad)
+	if err != nil {
+		z.Fehler = "Zugriffsprotokoll nicht lesbar: " + err.Error()
+		return z
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > diagLogBytes {
+		_, _ = f.Seek(st.Size()-diagLogBytes, io.SeekStart)
+	}
+	ab := jetzt.Add(-time.Hour)
+	ips := map[string]*diagIP{}
+	verdacht := map[string]int{}
+	abgew := map[string]*diagPfadZahl{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		m := reDiagZeile.FindSubmatch(sc.Bytes())
+		if m == nil {
+			continue
+		}
+		t, err := time.Parse("02/Jan/2006:15:04:05 -0700", string(m[2]))
+		if err != nil || t.Before(ab) || t.After(jetzt.Add(time.Minute)) {
+			continue
+		}
+		ip, pfad, agent := string(m[1]), string(m[4]), string(m[7])
+		status, _ := strconv.Atoi(string(m[5]))
+		if ip == "127.0.0.1" || ip == "::1" {
+			continue // der Node fragt sich selbst
+		}
+		if z.Von == 0 {
+			z.Von = t.Unix()
+		}
+		z.Bis = t.Unix()
+		z.Anfragen++
+		min := 59 - int(jetzt.Sub(t)/time.Minute)
+		if min < 0 {
+			min = 0
+		} else if min > 59 {
+			min = 59
+		}
+		z.JeMinute[min]++
+		z.Status[fmt.Sprintf("%dxx", status/100)]++
+		e := ips[ip]
+		if e == nil {
+			e = &diagIP{IP: ip, Agent: truncate(agent, 90)}
+			ips[ip] = e
+		}
+		e.Anfragen++
+		e.Letzte = t.Unix()
+		switch {
+		case status >= 500:
+			e.Fehler5++
+			z.FehlerMinute[min]++
+			if status == 502 || status == 504 {
+				z.KeineAntwort++
+			}
+			z.Serverfehler = append(z.Serverfehler, diagFehlerZeile{T: t.Unix(), IP: ip, Pfad: diagPfadKurz(pfad), Status: status})
+		case status >= 400:
+			e.Fehler4++
+		}
+		if status == 429 {
+			e.Gedrosset++
+		}
+		if status == 401 || status == 403 || status == 429 {
+			k := strconv.Itoa(status) + " " + diagPfadKurz(pfad)
+			if abgew[k] == nil {
+				abgew[k] = &diagPfadZahl{Pfad: diagPfadKurz(pfad), Status: status}
+			}
+			abgew[k].Anzahl++
+		}
+		if reDiagVerdacht.MatchString(pfad) {
+			e.Verdacht++
+			z.Verdacht++
+			verdacht[diagPfadKurz(pfad)]++
+		}
+	}
+	z.Adressen = len(ips)
+	for _, e := range ips {
+		z.IPs = append(z.IPs, *e)
+		if e.Verdacht > 0 {
+			z.VerdachtIPs++
+		}
+	}
+	sort.Slice(z.IPs, func(i, j int) bool {
+		if z.IPs[i].Anfragen != z.IPs[j].Anfragen {
+			return z.IPs[i].Anfragen > z.IPs[j].Anfragen
+		}
+		return z.IPs[i].IP < z.IPs[j].IP
+	})
+	if len(z.IPs) > 15 {
+		z.IPs = z.IPs[:15]
+	}
+	for p, n := range verdacht {
+		z.VerdachtTop = append(z.VerdachtTop, diagPfadZahl{Pfad: p, Anzahl: n})
+	}
+	sort.Slice(z.VerdachtTop, func(i, j int) bool {
+		if z.VerdachtTop[i].Anzahl != z.VerdachtTop[j].Anzahl {
+			return z.VerdachtTop[i].Anzahl > z.VerdachtTop[j].Anzahl
+		}
+		return z.VerdachtTop[i].Pfad < z.VerdachtTop[j].Pfad
+	})
+	if len(z.VerdachtTop) > 10 {
+		z.VerdachtTop = z.VerdachtTop[:10]
+	}
+	for _, a := range abgew {
+		z.Abgewiesen = append(z.Abgewiesen, *a)
+	}
+	sort.Slice(z.Abgewiesen, func(i, j int) bool {
+		if z.Abgewiesen[i].Anzahl != z.Abgewiesen[j].Anzahl {
+			return z.Abgewiesen[i].Anzahl > z.Abgewiesen[j].Anzahl
+		}
+		return z.Abgewiesen[i].Pfad < z.Abgewiesen[j].Pfad
+	})
+	if len(z.Abgewiesen) > 10 {
+		z.Abgewiesen = z.Abgewiesen[:10]
+	}
+	if n := len(z.Serverfehler); n > 15 {
+		z.Serverfehler = z.Serverfehler[n-15:]
+	}
+	return z
+}
+
+// diagEnde: die letzten Zeilen einer Textdatei.
+func diagEnde(pfad string, zeilen int) []string {
+	f, err := os.Open(pfad)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > 64*1024 {
+		_, _ = f.Seek(st.Size()-64*1024, io.SeekStart)
+	}
+	b, _ := io.ReadAll(f)
+	l := bytes.Split(bytes.TrimSpace(b), []byte("\n"))
+	if len(l) > zeilen {
+		l = l[len(l)-zeilen:]
+	}
+	out := make([]string, 0, len(l))
+	for _, z := range l {
+		if len(z) > 0 {
+			out = append(out, truncate(string(z), 320))
+		}
+	}
+	return out
+}
+
+// diagUnterspannung: Raspberry Pi – "throttled"-Wort der Firmware.
+// Bit 0: jetzt Unterspannung, Bit 16: seit dem Start vorgekommen; Bit 2/18: gedrosselt.
+func diagUnterspannung() (jetzt, vorgekommen, gedrosselt, bekannt bool) {
+	b, err := os.ReadFile("/sys/devices/platform/soc/soc:firmware/get_throttled")
+	if err != nil {
+		return
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(string(b)), "0x"), 16, 64)
+	if err != nil {
+		return
+	}
+	return n&1 != 0, n&(1<<16) != 0, n&(1<<2|1<<18) != 0, true
+}
+
+type diagHinweis struct {
+	Stufe string `json:"stufe"` // "rot" | "gelb" | "gruen"
+	Text  string `json:"text"`
+}
+
+// diagBewerten: was auffällt, in Worten – das Wichtigste zuerst.
+func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugriffe, platte *nodeDisk, uJetzt, uWar, gedrosselt bool, logFehler int) []diagHinweis {
+	var h []diagHinweis
+	rot := func(f string, a ...any) { h = append(h, diagHinweis{"rot", fmt.Sprintf(f, a...)}) }
+	gelb := func(f string, a ...any) { h = append(h, diagHinweis{"gelb", fmt.Sprintf(f, a...)}) }
+	uhr := func(t int64) string { return time.Unix(t, 0).Format("02.01. 15:04") }
+
+	// Läufe: unsaubere Enden in den letzten 24 Stunden
+	unsauber, neustarts := 0, 0
+	seit := time.Now().Add(-24 * time.Hour).Unix()
+	for _, l := range laeufe {
+		if l.Start >= seit {
+			neustarts++
+			if l.Unsauber {
+				unsauber++
+			}
+		}
+	}
+	if n := len(laeufe); n > 0 && laeufe[n-1].Unsauber {
+		l := laeufe[n-1]
+		grund := "Der Node-Prozess wurde beendet, ohne sich abzumelden (Absturz oder vom System beendet)."
+		if l.Neustart {
+			grund = "Der Pi selbst ist neu gestartet (Stromausfall, Unterspannung oder Neustart des Systems)."
+		}
+		zusatz := ""
+		if v := l.LetzteVor; v != nil {
+			zusatz = fmt.Sprintf(" Letzte Messung davor (%s): %d MB Speicher frei, Node %d MB, Last %.1f, %.0f °C.", uhr(v.T), v.SpeicherMB, v.NodeMB, v.Last, v.TempC)
+			if v.SpeicherMB >= 0 && v.SpeicherMB < 150 && !l.Neustart {
+				zusatz += " Der Speicher war fast aufgebraucht – wahrscheinlich hat das System den Node deshalb beendet."
+			}
+		}
+		rot("Der vorige Lauf endete unsauber. %s%s", grund, zusatz)
+	}
+	if unsauber >= 2 {
+		rot("%d unsaubere Enden in den letzten 24 Stunden (bei %d Starts).", unsauber, neustarts)
+	} else if neustarts >= 4 {
+		gelb("%d Starts in den letzten 24 Stunden.", neustarts)
+	}
+	if uJetzt {
+		rot("Unterspannung: Das Netzteil liefert gerade zu wenig. Das führt zu Abstürzen und beschädigten Daten.")
+	} else if uWar {
+		rot("Unterspannung ist seit dem Start des Pi vorgekommen – Netzteil und Kabel prüfen.")
+	}
+	if gedrosselt {
+		gelb("Der Pi hat seine Leistung gedrosselt (Hitze oder Unterspannung).")
+	}
+	if p.SpeicherMB >= 0 && p.SpeicherMB < 150 {
+		rot("Arbeitsspeicher fast voll: nur noch %d MB frei.", p.SpeicherMB)
+	} else if p.SpeicherMB >= 0 && p.SpeicherMB < 400 {
+		gelb("Arbeitsspeicher knapp: %d MB frei.", p.SpeicherMB)
+	}
+	if p.SwapMB > 200 {
+		gelb("%d MB ausgelagert (Swap) – der Pi wird dadurch sehr langsam.", p.SwapMB)
+	}
+	if p.TempC >= 80 {
+		rot("Temperatur %.0f °C – der Pi drosselt oder schaltet ab.", p.TempC)
+	} else if p.TempC >= 70 {
+		gelb("Temperatur %.0f °C.", p.TempC)
+	}
+	if kerne := float64(runtime.NumCPU()); p.Last > 2*kerne {
+		rot("Last %.1f bei %d Kernen – der Pi ist überlastet.", p.Last, runtime.NumCPU())
+	} else if p.Last > kerne {
+		gelb("Last %.1f bei %d Kernen.", p.Last, runtime.NumCPU())
+	}
+	if platte != nil && platte.FreiProzent < 5 {
+		rot("Datenträger fast voll: %.1f GB frei (%.0f %%).", platte.FreiGB, platte.FreiProzent)
+	} else if platte != nil && platte.FreiProzent < 15 {
+		gelb("Datenträger: %.1f GB frei (%.0f %%).", platte.FreiGB, platte.FreiProzent)
+	}
+	// Wachstum über die Messreihe: ein Leck zeigt sich als stetiger Anstieg
+	if n := len(proben); n >= 40 {
+		a, b := proben[0], proben[n-1]
+		min := float64(b.T-a.T) / 60
+		if a.NodeMB > 0 && b.NodeMB > a.NodeMB+150 && float64(b.NodeMB) > 1.4*float64(a.NodeMB) {
+			gelb("Der Node-Prozess ist in %.0f Minuten von %d auf %d MB gewachsen.", min, a.NodeMB, b.NodeMB)
+		}
+		if a.Goroutinen > 0 && b.Goroutinen > 2*a.Goroutinen && b.Goroutinen > a.Goroutinen+500 {
+			gelb("Die Zahl der Goroutinen ist in %.0f Minuten von %d auf %d gestiegen.", min, a.Goroutinen, b.Goroutinen)
+		}
+		if a.Dateien > 0 && b.Dateien > 2*a.Dateien && b.Dateien > a.Dateien+300 {
+			gelb("Offene Dateien/Verbindungen: in %.0f Minuten von %d auf %d gestiegen.", min, a.Dateien, b.Dateien)
+		}
+	}
+	if p.Dateien > 3000 {
+		rot("%d offene Dateien/Verbindungen – nahe an der Grenze des Systems.", p.Dateien)
+	}
+	// Zugriffe
+	if z.Fehler != "" {
+		gelb("%s", z.Fehler)
+	}
+	if z.KeineAntwort >= 5 {
+		rot("%d Anfragen in der letzten Stunde blieben ohne Antwort des Nodes (502/504).", z.KeineAntwort)
+	} else if z.KeineAntwort > 0 {
+		gelb("%d Anfragen ohne Antwort des Nodes (502/504) – z. B. während eines Neustarts.", z.KeineAntwort)
+	}
+	if len(z.IPs) > 0 && z.Anfragen >= 300 {
+		if e := z.IPs[0]; e.Anfragen*100/z.Anfragen >= 50 {
+			gelb("Eine Adresse (%s) stellt %d %% aller Anfragen der letzten Stunde (%d).", e.IP, e.Anfragen*100/z.Anfragen, e.Anfragen)
+		}
+	}
+	spitze := 0
+	for _, n := range z.JeMinute {
+		if n > spitze {
+			spitze = n
+		}
+	}
+	if spitze >= 600 {
+		rot("Bis zu %d Anfragen in einer Minute – das ist eine Überlastung von außen.", spitze)
+	} else if spitze >= 240 {
+		gelb("Bis zu %d Anfragen in einer Minute.", spitze)
+	}
+	if z.Verdacht >= 20 {
+		gelb("%d Anfragen von %d Adressen suchen nach Schwachstellen fremder Software (WordPress, PHP, Konfigurationsdateien …). Das ist im Internet üblich und trifft Fundus nicht, kostet aber Rechenzeit.", z.Verdacht, z.VerdachtIPs)
+	}
+	if logFehler >= 20 {
+		gelb("%d Warnungen und Fehler im Protokoll des Nodes seit dem Start.", logFehler)
+	}
+	if len(h) == 0 {
+		h = append(h, diagHinweis{"gruen", "Keine Auffälligkeiten: Speicher, Last, Temperatur und Zugriffe sind im üblichen Rahmen."})
+	}
+	return h
+}
+
+// GET /api/v1/admin/diagnose
+func (s *Server) adminDiagnose(c *gin.Context) {
+	p := s.diagMessen()
+	diagMu.Lock()
+	proben := append([]diagProbe(nil), diagProben...)
+	laeufe := append([]diagLauf(nil), diagLaeufe...)
+	diagMu.Unlock()
+	z := diagZugriffeLesen(diagZugriffLog, time.Now())
+	platte := datentraeger(s.cfg.DataDir)
+	uJetzt, uWar, gedrosselt, uBekannt := diagUnterspannung()
+	logs, logZahl := DiagnoseLog()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	c.JSON(http.StatusOK, gin.H{
+		"zeit":            time.Now().Unix(),
+		"revision":        NodeRevision,
+		"laeuft_seit":     processStart.Unix(),
+		"kerne":           runtime.NumCPU(),
+		"jetzt":           p,
+		"heap_mb":         ms.HeapAlloc >> 20,
+		"proben":          proben,
+		"laeufe":          laeufe,
+		"platte":          platte,
+		"strom":           gin.H{"bekannt": uBekannt, "unterspannung": uJetzt, "unterspannung_war": uWar, "gedrosselt": gedrosselt},
+		"zugriffe":        z,
+		"hinweise":        diagBewerten(p, proben, laeufe, z, platte, uJetzt, uWar, gedrosselt, logZahl),
+		"node_log":        logs,
+		"node_log_anzahl": logZahl,
+		"nginx_fehler":    diagEnde(diagFehlerLog, 25),
+	})
+}

@@ -33,6 +33,14 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R979:** Diagnose im Admin-Bereich (Einstellungen → Lasche „Diagnose“, `GET /api/v1/admin/diagnose`, `diagnose.go`, `diagnose_log.go`):
+  - Selbstmessung alle 30 s (Last, Speicher frei, Speicher des Nodes, Swap, Temperatur, Goroutinen, offene Dateien, Peers), 2 h im Speicher, die letzten 15 min in `<DataDir>/diagnose.json`.
+  - Starts mit Erkennung eines unsauberen Endes (Merker „läuft“ in der Datei; Pi-Neustart über /proc/uptime) samt letzter Messung davor.
+  - Unterspannung/Drosselung des Pi (`get_throttled`), Datenträger.
+  - Auswertung des nginx-Zugriffsprotokolls der letzten Stunde: je Minute, Status, Adressen, Suche nach Schwachstellen, Abgewiesene, 5xx, 502/504.
+  - Warnungen/Fehler des Nodes als Ringspeicher hinter dem Logger; Ende des nginx-Fehlerprotokolls.
+  - Hinweise in Worten (rot/gelb/grün).
+  - Ideen: Antwortzeiten ins nginx-Protokoll ($request_time) und auswerten; Kernel-Meldungen (OOM) über den Helper; Verlauf über Tage; Sperren einer Adresse per Knopf.
 - [x] **R978:** Aeronautik: „Flugnummer“ heißt jetzt „Flugsuche“; Suche auch nach Strecke (`FRA-BEG`, auch „FRA BEG“, „FRA>BEG“, ICAO-Kürzel): alle Flugnummern, deren Strecke bekannt ist und passt, übereinander. `GET /api/v1/aeronautik/aufzeichnung/flug?route=VON-NACH`; ohne Treffer Gegenrichtung/Nachbarstrecken als Vorschlag.
   - Grenze: Die Strecke kommt aus den Tagestabellen und nur von Flugzeugen, die an dem Tag genau eine Flugnummer flogen.
   - Arbeitsumgebung am 15.12. neu aufgebaut (Go 1.26.6 aus GitHub-Quellen, Probebau mit eigener go.mod – proxy.golang.org ist dort nicht erreichbar).

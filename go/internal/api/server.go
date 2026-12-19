@@ -328,6 +328,7 @@ func (s *Server) WithChain(bc *chain.Blockchain, mp *chain.Mempool) *Server {
 
 // Run startet den HTTP-Server auf der konfigurierten Adresse (blockierend).
 func (s *Server) Run() error {
+	s.diagnoseStarten() // R979
 	return s.srv.ListenAndServe()
 }
 
@@ -348,6 +349,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// R900: Crawler anhalten und Suchindex sichern, bevor der Prozess endet –
 	// sonst gingen die noch nicht geschriebenen Seiten verloren.
 	websucheAblageSchliessen()
+	s.diagSichern(false) // R979: sauber abgemeldet
 	return s.srv.Shutdown(ctx)
 }
 
@@ -550,7 +552,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R978"
+const NodeRevision = "R979"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).

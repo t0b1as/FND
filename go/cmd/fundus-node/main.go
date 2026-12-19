@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/fundus/node/internal/api"
@@ -42,6 +43,10 @@ func main() {
 	//  Logger
 	// -------------------------------------------------------------------------
 	log, _ := zap.NewProduction()
+	// R979: Warnungen und Fehler zusätzlich für die Diagnose-Seite mitschreiben.
+	log = log.WithOptions(zap.WrapCore(func(c zapcore.Core) zapcore.Core {
+		return zapcore.NewTee(c, api.DiagnoseLogCore())
+	}))
 	defer log.Sync()
 
 	// Einmalige Wartungsbefehle vor dem normalen Start prüfen.
