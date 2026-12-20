@@ -33,6 +33,12 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R980:** Diagnose nach dem ersten echten Befund vom 71er (20.12.: 5 unsaubere Enden in 24 h, davon 3 mit Neustart des ganzen Pi; vor zwei davon nur 41–54 MB Speicher frei, der Node selbst nur ~280 MB; kein Angriff – 95 % der Anfragen vom eigenen PC):
+  - größte Speicherverbraucher des Systems (in jeder Messung, auch in der letzten vor einem Ausfall), eingebauter Speicher, Auslagerungsspeicher, Speicherdruck (PSI);
+  - jede Messung wird gesichert (30 s statt 60 s); Warnung „Arbeitsspeicher knapp“ ins Journal;
+  - Start zählt ab Prozessbeginn, Anlaufzeit wird gezeigt (beim 71er ~3 min ohne Antwort);
+  - Unterspannung auch über vcgencmd/hwmon; eigene Netz-Adresse gilt nicht als auffällig; nach dem Abmelden schreibt die Messschleife nicht mehr „läuft“.
+  - Offen: Ursache des Speicherverbrauchs am 71er klären (Prozessliste abwarten); ggf. Auslagerungsspeicher/zram im Installer; Anlaufzeit des Nodes verkürzen.
 - [x] **R979:** Diagnose im Admin-Bereich (Einstellungen → Lasche „Diagnose“, `GET /api/v1/admin/diagnose`, `diagnose.go`, `diagnose_log.go`):
   - Selbstmessung alle 30 s (Last, Speicher frei, Speicher des Nodes, Swap, Temperatur, Goroutinen, offene Dateien, Peers), 2 h im Speicher, die letzten 15 min in `<DataDir>/diagnose.json`.
   - Starts mit Erkennung eines unsauberen Endes (Merker „läuft“ in der Datei; Pi-Neustart über /proc/uptime) samt letzter Messung davor.

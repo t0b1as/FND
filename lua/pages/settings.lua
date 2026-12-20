@@ -2167,6 +2167,8 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     <div class="hs-actions" style="margin-bottom:10px"><button type="button" class="btn" id="dg-neu" style="width:auto">Aktualisieren</button> <span class="set-hint" id="dg-stand"></span></div>
     <div id="dg-hinweise"></div>
     <div id="dg-kacheln" class="dg-kacheln"></div>
+    <h4 class="dg-h">Größte Speicherverbraucher</h4>
+    <div id="dg-prozesse" class="dg-tab"></div>
     <h4 class="dg-h">Verlauf</h4>
     <div id="dg-verlauf" class="dg-verlauf"></div>
     <h4 class="dg-h">Starts</h4>
@@ -2238,7 +2240,9 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     $('dg-hinweise').innerHTML = (d.hinweise || []).map(function(h){ return '<div class="dg-hinweis ' + esc(h.stufe) + '"><i></i><span>' + esc(h.text) + '</span></div>'; }).join('');
     $('dg-kacheln').innerHTML =
       kachel(dauer(d.zeit - d.laeuft_seit), 'läuft seit ' + uhr(d.laeuft_seit)) +
-      kachel(j.speicher_mb >= 0 ? j.speicher_mb + ' MB' : '–', 'Speicher frei', j.speicher_mb >= 0 && j.speicher_mb < 150 ? 'rot' : (j.speicher_mb >= 0 && j.speicher_mb < 400 ? 'gelb' : '')) +
+      kachel(j.speicher_mb >= 0 ? j.speicher_mb + ' MB' : '–', 'Speicher frei' + (j.gesamt_mb ? ' von ' + j.gesamt_mb + ' MB' : ''),
+        j.speicher_mb >= 0 && (j.speicher_mb < 150 || (j.gesamt_mb && j.speicher_mb * 100 < j.gesamt_mb * 12)) ? 'rot' : (j.gesamt_mb && j.speicher_mb * 100 < j.gesamt_mb * 25 ? 'gelb' : '')) +
+      kachel(j.swap_gesamt_mb ? j.swap_mb + ' von ' + j.swap_gesamt_mb + ' MB' : 'keiner', 'Auslagerungsspeicher', j.swap_gesamt_mb ? '' : 'gelb') +
       kachel(j.node_mb >= 0 ? j.node_mb + ' MB' : '–', 'Speicher des Nodes') +
       kachel((j.last || 0).toFixed(2).replace('.', ','), 'Last bei ' + d.kerne + ' Kernen', j.last > 2 * d.kerne ? 'rot' : (j.last > d.kerne ? 'gelb' : '')) +
       kachel(j.temp_c ? j.temp_c.toFixed(0) + ' °C' : '–', 'Temperatur', j.temp_c >= 80 ? 'rot' : (j.temp_c >= 70 ? 'gelb' : '')) +
@@ -2247,19 +2251,22 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       kachel(j.peers, 'Peers') +
       kachel(pl ? String(pl.frei_gb).replace('.', ',') + ' GB' : '–', 'Datenträger frei', pl && pl.frei_prozent < 5 ? 'rot' : (pl && pl.frei_prozent < 15 ? 'gelb' : '')) +
       kachel(!st.bekannt ? '–' : (st.unterspannung ? 'zu niedrig' : (st.unterspannung_war ? 'war zu niedrig' : 'in Ordnung')), 'Stromversorgung', st.unterspannung || st.unterspannung_war ? 'rot' : '');
+    $('dg-prozesse').innerHTML = tabelle(['Programm', '#Speicher', '#Prozess-Nr.'], (j.prozesse || []).map(function(x){
+      return '<tr><td>' + esc(x.name) + '</td><td class="z">' + x.mb + ' MB</td><td class="z">' + x.pid + '</td></tr>'; }));
     var p = d.proben || [];
     function reihe(f){ return p.map(function(x){ return x[f]; }); }
     $('dg-verlauf').innerHTML = p.length < 2 ? '<span class="set-hint">Noch zu wenige Messwerte – die Reihe beginnt mit dem Start des Nodes.</span>' :
       graf('Speicher frei', reihe('speicher_mb'), 'MB', '#3ddc84') + graf('Speicher des Nodes', reihe('node_mb'), 'MB', '#5ec8ff') +
-      graf('Last', reihe('last'), '', '#ffc94d') + graf('Temperatur', reihe('temp_c'), '°C', '#ff8a3d') +
+      graf('Last', reihe('last'), '', '#ffc94d') + graf('Speicherdruck', reihe('druck'), '%', '#ff4d6d') + graf('Temperatur', reihe('temp_c'), '°C', '#ff8a3d') +
       graf('Goroutinen', reihe('goroutinen'), '', '#a78bfa') + graf('offene Dateien', reihe('dateien'), '', '#2ec4c4') +
       graf('Anfragen je Minute', z.je_minute || [], '', '#5ec8ff', true) + graf('Serverfehler je Minute', z.fehler_je_minute || [], '', '#ff4d6d', true);
     var l = (d.laeufe || []).slice(-12).reverse();
-    $('dg-starts').innerHTML = tabelle(['Start', 'Stand', 'Ende des Laufs davor', 'letzte Messung davor'], l.map(function(x){
+    $('dg-starts').innerHTML = tabelle(['Start', 'Stand', '#Anlauf', 'Ende des Laufs davor', 'letzte Messung davor'], l.map(function(x){
       var v = x.letzte_probe;
-      return '<tr><td>' + uhr(x.start) + '</td><td>' + esc(x.revision || '') + '</td><td class="' + (x.vorher_unsauber ? 'schlecht' : '') + '">' +
+      return '<tr><td>' + uhr(x.start) + '</td><td>' + esc(x.revision || '') + '</td><td class="z">' + (x.start_sek ? x.start_sek + ' s' : '') + '</td><td class="' + (x.vorher_unsauber ? 'schlecht' : '') + '">' +
         (x.vorher_unsauber ? (x.system_neustart ? 'unsauber – der Pi ist neu gestartet' : 'unsauber – Node-Prozess beendet') : (x.system_neustart ? 'sauber, Pi neu gestartet' : 'sauber')) + '</td><td>' +
-        (v ? uhr(v.t) + ': ' + v.speicher_mb + ' MB frei, Node ' + v.node_mb + ' MB, Last ' + (v.last || 0).toFixed(1).replace('.', ',') + ', ' + (v.temp_c || 0).toFixed(0) + ' °C' : '') + '</td></tr>'; }));
+        (v ? uhr(v.t) + ': ' + v.speicher_mb + ' MB frei, Node ' + v.node_mb + ' MB, Last ' + (v.last || 0).toFixed(1).replace('.', ',') + ', ' + (v.temp_c || 0).toFixed(0) + ' °C' +
+          (v.prozesse && v.prozesse.length ? '<br><span class="set-hint">' + esc(v.prozesse.slice(0, 4).map(function(q){ return q.name + ' ' + q.mb + ' MB'; }).join(', ')) + '</span>' : '') : '') + '</td></tr>'; }));
     var s = z.status || {}, kopf = '';
     if (z.fehler) kopf = '<div class="dg-hinweis gelb"><i></i><span>' + esc(z.fehler) + '</span></div>';
     else kopf = '<p class="set-hint" style="margin:0 0 8px">' + (z.anfragen || 0) + ' Anfragen von ' + (z.adressen || 0) + ' Adressen · erfolgreich ' + ((s['2xx'] || 0) + (s['3xx'] || 0)) +

@@ -89,6 +89,29 @@ func TestDiagnoseR979(t *testing.T) {
 			rot++
 		}
 	}
+	// R980: Speicherverbraucher, Speicher relativ zur Ausstattung, eigenes Netz
+	klein := diagProbe{SpeicherMB: 100, GesamtMB: 920, NodeMB: 280, TempC: 50, Last: 1, Prozesse: []diagProz{{Name: "readsb", MB: 310}, {Name: "fundus-node", MB: 280}}}
+	vorK := diagProbe{T: jetzt.Unix() - 60, SpeicherMB: 54, GesamtMB: 920, NodeMB: 274, Last: 3.7, TempC: 61, Prozesse: klein.Prozesse}
+	eigen := diagZugriffe{Anfragen: 400, IPs: []diagIP{{IP: "10.10.11.98", Anfragen: 390}}}
+	hk := diagBewerten(klein, nil, []diagLauf{{Start: time.Now().Unix(), Unsauber: true, Neustart: true, LetzteVor: &vorK, StartSek: 180}}, eigen, nil, false, false, false, 0)
+	tk := ""
+	for _, x := range hk {
+		tk += x.Text + "\n"
+	}
+	for _, soll := range []string{"Der Pi selbst ist neu gestartet", "readsb 310 MB, fundus-node 280 MB", "friert ein", "100 MB frei von 920 MB", "Kein Auslagerungsspeicher", "Start dauerte 180 Sekunden"} {
+		if !strings.Contains(tk, soll) {
+			t.Fatalf("Hinweis fehlt: %q in\n%s", soll, tk)
+		}
+	}
+	if strings.Contains(tk, "10.10.11.98") {
+		t.Fatalf("eigenes Netz als auffällig gemeldet:\n%s", tk)
+	}
+	if l := diagProzesse(3); len(l) == 0 || l[0].MB <= 0 || l[0].Name == "" {
+		t.Fatalf("Prozessliste leer: %+v", l)
+	}
+	if !diagEigenesNetz("192.168.1.5") || diagEigenesNetz("1.2.3.4") {
+		t.Fatal("eigenes Netz falsch erkannt")
+	}
 	for _, soll := range []string{"endete unsauber", "Speicher war fast aufgebraucht", "Unterspannung", "nur noch 90 MB", "83 °C", "überlastet", "Datenträger fast voll", "502/504", "1.2.3.4", "Schwachstellen", "50 Warnungen"} {
 		if !strings.Contains(alle, soll) {
 			t.Fatalf("Hinweis fehlt: %q in\n%s", soll, alle)
@@ -106,7 +129,7 @@ func TestDiagnoseR979(t *testing.T) {
 	_ = os.WriteFile(s.diagPfad(), j, 0o600)
 	diagEinmal = sync.Once{}
 	diagMu.Lock()
-	diagLaeufe, diagProben = nil, nil
+	diagLaeufe, diagProben, diagBeendet = nil, nil, false
 	diagMu.Unlock()
 	s.diagnoseStarten()
 	diagMu.Lock()
@@ -127,6 +150,10 @@ func TestDiagnoseR979(t *testing.T) {
 	s.diagSichern(false) // sauberes Ende
 	if lies(); d.Laeuft {
 		t.Fatal("sauberes Ende nicht vermerkt")
+	}
+	s.diagSichern(true) // die Messschleife darf das nicht mehr überschreiben
+	if lies(); d.Laeuft {
+		t.Fatal("nach dem Abmelden wieder als laufend vermerkt")
 	}
 
 	// Mitschrift des Loggers: nur Warnungen und Fehler, mit Feldern

@@ -14,11 +14,14 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -29,6 +32,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -53,6 +57,68 @@ type diagProbe struct {
 	Dateien    int     `json:"dateien"` // offene Dateien/Verbindungen des Nodes
 	TempC      float64 `json:"temp_c"`
 	Peers      int     `json:"peers"`
+	// R980: Wer verbraucht den Speicher? Der Node war es beim 71er nicht.
+	GesamtMB int        `json:"gesamt_mb,omitempty"` // eingebauter Arbeitsspeicher
+	SwapGes  int        `json:"swap_gesamt_mb"`      // eingerichteter Auslagerungsspeicher
+	Druck    float64    `json:"druck"`               // Anteil der letzten 10 s, in dem Programme auf Speicher warteten (%)
+	Prozesse []diagProz `json:"prozesse,omitempty"`  // größte Speicherverbraucher
+}
+
+type diagProz struct {
+	Name string `json:"name"`
+	MB   int    `json:"mb"`
+	PID  int    `json:"pid"`
+}
+
+// diagProzesse: die größten Speicherverbraucher des Systems (RSS).
+func diagProzesse(n int) []diagProz {
+	eintraege, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	var l []diagProz
+	for _, e := range eintraege {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/status")
+		if err != nil {
+			continue
+		}
+		name, kb := "", 0
+		for _, z := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(z, "Name:") {
+				name = strings.TrimSpace(z[5:])
+			} else if strings.HasPrefix(z, "VmRSS:") {
+				if f := strings.Fields(z[6:]); len(f) > 0 {
+					kb, _ = strconv.Atoi(f[0])
+				}
+				break
+			}
+		}
+		if kb >= 8*1024 {
+			l = append(l, diagProz{Name: name, MB: kb / 1024, PID: pid})
+		}
+	}
+	sort.Slice(l, func(i, j int) bool {
+		if l[i].MB != l[j].MB {
+			return l[i].MB > l[j].MB
+		}
+		return l[i].PID < l[j].PID
+	})
+	if len(l) > n {
+		l = l[:n]
+	}
+	return l
+}
+
+func diagProzText(l []diagProz) string {
+	t := make([]string, 0, len(l))
+	for _, p := range l {
+		t = append(t, fmt.Sprintf("%s %d MB", p.Name, p.MB))
+	}
+	return strings.Join(t, ", ")
 }
 
 type diagLauf struct {
@@ -62,6 +128,7 @@ type diagLauf struct {
 	Unsauber  bool       `json:"vorher_unsauber"` // der Lauf davor endete ohne Abmeldung
 	LetzteT   int64      `json:"letzte_messung,omitempty"`
 	LetzteVor *diagProbe `json:"letzte_probe,omitempty"`
+	StartSek  int        `json:"start_sek,omitempty"` // R980: so lange brauchte der Node, bis er Anfragen annahm
 }
 
 type diagDatei struct {
@@ -71,10 +138,11 @@ type diagDatei struct {
 }
 
 var (
-	diagMu     sync.Mutex
-	diagProben []diagProbe
-	diagLaeufe []diagLauf
-	diagEinmal sync.Once
+	diagMu      sync.Mutex
+	diagProben  []diagProbe
+	diagLaeufe  []diagLauf
+	diagEinmal  sync.Once
+	diagBeendet bool
 )
 
 func (s *Server) diagPfad() string { return filepath.Join(s.cfg.DataDir, "diagnose.json") }
@@ -106,9 +174,19 @@ func (s *Server) diagMessen() diagProbe {
 	if n := diagZahl("/proc/meminfo", "MemAvailable"); n >= 0 {
 		p.SpeicherMB = n / 1024
 	}
-	if ges, frei := diagZahl("/proc/meminfo", "SwapTotal"), diagZahl("/proc/meminfo", "SwapFree"); ges > 0 && frei >= 0 {
-		p.SwapMB = (ges - frei) / 1024
+	if n := diagZahl("/proc/meminfo", "MemTotal"); n > 0 {
+		p.GesamtMB = n / 1024
 	}
+	if ges, frei := diagZahl("/proc/meminfo", "SwapTotal"), diagZahl("/proc/meminfo", "SwapFree"); ges > 0 && frei >= 0 {
+		p.SwapMB, p.SwapGes = (ges-frei)/1024, ges/1024
+	}
+	// PSI: "some avg10=1.23 avg60=… " – wie lange Programme auf Speicher warten mussten
+	if b, err := os.ReadFile("/proc/pressure/memory"); err == nil {
+		if m := reDiagDruck.FindSubmatch(b); m != nil {
+			p.Druck, _ = strconv.ParseFloat(string(m[1]), 64)
+		}
+	}
+	p.Prozesse = diagProzesse(6)
 	if n := diagZahl("/proc/self/status", "VmRSS"); n >= 0 {
 		p.NodeMB = n / 1024
 	}
@@ -137,11 +215,14 @@ func (s *Server) diagnoseStarten() {
 		if b, err := os.ReadFile(s.diagPfad()); err == nil {
 			_ = json.Unmarshal(b, &d)
 		}
-		lauf := diagLauf{Start: time.Now().Unix(), Revision: NodeRevision, Unsauber: d.Laeuft}
+		// R980: Der Start zählt ab dem Prozessbeginn, nicht ab dem Moment, in dem
+		// der Server Anfragen annimmt – dazwischen lädt der Node die Chain.
+		anlauf := time.Since(processStart).Seconds()
+		lauf := diagLauf{Start: processStart.Unix(), Revision: NodeRevision, Unsauber: d.Laeuft, StartSek: int(anlauf)}
 		if b, err := os.ReadFile("/proc/uptime"); err == nil {
 			if f := strings.Fields(string(b)); len(f) > 0 {
 				sek, _ := strconv.ParseFloat(f[0], 64)
-				lauf.Neustart = sek > 0 && sek < 300
+				lauf.Neustart = sek > 0 && sek-anlauf < 180 // der Pi lief beim Prozessbeginn erst seit kurzem
 			}
 		}
 		if n := len(d.Proben); d.Laeuft && n > 0 {
@@ -166,8 +247,12 @@ func (s *Server) diagnoseStarten() {
 					diagProben = diagProben[len(diagProben)-diagProbenMax:]
 				}
 				diagMu.Unlock()
-				if n++; n%2 == 0 { // jede Minute auf die Platte
-					s.diagSichern(true)
+				// R980: jede Messung auf die Platte – beim 71er lagen zwischen
+				// letzter Messung und Ausfall mehrere Minuten.
+				s.diagSichern(true)
+				if n++; p.GesamtMB > 0 && p.SpeicherMB >= 0 && p.SpeicherMB*100 < p.GesamtMB*12 && n%4 == 1 && s.log != nil {
+					s.log.Warn("Arbeitsspeicher knapp", zap.Int("frei_mb", p.SpeicherMB), zap.Int("gesamt_mb", p.GesamtMB),
+						zap.Float64("last", p.Last), zap.String("groesste", diagProzText(p.Prozesse)))
 				}
 				time.Sleep(diagTakt)
 			}
@@ -180,6 +265,12 @@ func (s *Server) diagSichern(laeuft bool) {
 		return
 	}
 	diagMu.Lock()
+	if !laeuft {
+		diagBeendet = true // danach schreibt die Messschleife nicht mehr "läuft"
+	} else if diagBeendet {
+		diagMu.Unlock()
+		return
+	}
 	d := diagDatei{Laeuft: laeuft, Laeufe: diagLaeufe, Proben: diagProben}
 	if len(d.Proben) > diagProbenDatei {
 		d.Proben = d.Proben[len(d.Proben)-diagProbenDatei:]
@@ -196,6 +287,8 @@ func (s *Server) diagSichern(laeuft bool) {
 }
 
 // ── Zugriffsprotokoll ────────────────────────────────────────────────────────
+
+var reDiagDruck = regexp.MustCompile(`some avg10=([0-9.]+)`)
 
 var (
 	reDiagZeile = regexp.MustCompile(`^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-) "[^"]*" "([^"]*)"`)
@@ -407,15 +500,38 @@ func diagEnde(pfad string, zeilen int) []string {
 // diagUnterspannung: Raspberry Pi – "throttled"-Wort der Firmware.
 // Bit 0: jetzt Unterspannung, Bit 16: seit dem Start vorgekommen; Bit 2/18: gedrosselt.
 func diagUnterspannung() (jetzt, vorgekommen, gedrosselt, bekannt bool) {
-	b, err := os.ReadFile("/sys/devices/platform/soc/soc:firmware/get_throttled")
-	if err != nil {
-		return
+	wort := ""
+	if b, err := os.ReadFile("/sys/devices/platform/soc/soc:firmware/get_throttled"); err == nil {
+		wort = strings.TrimSpace(string(b))
+	} else if out, err := diagBefehl("vcgencmd", "get_throttled"); err == nil { // "throttled=0x50000"
+		if i := strings.Index(out, "="); i >= 0 {
+			wort = strings.TrimSpace(out[i+1:])
+		}
 	}
-	n, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(string(b)), "0x"), 16, 64)
-	if err != nil {
-		return
+	if wort != "" {
+		if n, err := strconv.ParseUint(strings.TrimPrefix(wort, "0x"), 16, 64); err == nil {
+			return n&1 != 0, n&(1<<16) != 0, n&(1<<2|1<<18) != 0, true
+		}
 	}
-	return n&1 != 0, n&(1<<16) != 0, n&(1<<2|1<<18) != 0, true
+	// neuere Kernel: Spannungswächter als hwmon-Gerät (meldet nur "jetzt")
+	if l, _ := filepath.Glob("/sys/class/hwmon/hwmon*/in0_lcrit_alarm"); len(l) > 0 {
+		if b, err := os.ReadFile(l[0]); err == nil {
+			return strings.TrimSpace(string(b)) == "1", false, false, true
+		}
+	}
+	return
+}
+
+func diagBefehl(name string, arg ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, arg...).Output()
+	return string(out), err
+}
+
+func diagEigenesNetz(ip string) bool {
+	a := net.ParseIP(ip)
+	return a != nil && (a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast())
 }
 
 type diagHinweis struct {
@@ -450,8 +566,17 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 		zusatz := ""
 		if v := l.LetzteVor; v != nil {
 			zusatz = fmt.Sprintf(" Letzte Messung davor (%s): %d MB Speicher frei, Node %d MB, Last %.1f, %.0f °C.", uhr(v.T), v.SpeicherMB, v.NodeMB, v.Last, v.TempC)
-			if v.SpeicherMB >= 0 && v.SpeicherMB < 150 && !l.Neustart {
+			if len(v.Prozesse) > 0 {
+				zusatz += " Größte Speicherverbraucher: " + diagProzText(v.Prozesse) + "."
+			}
+			knapp := v.SpeicherMB >= 0 && (v.SpeicherMB < 150 || v.GesamtMB > 0 && v.SpeicherMB*100 < v.GesamtMB*12)
+			switch {
+			case knapp && !l.Neustart:
 				zusatz += " Der Speicher war fast aufgebraucht – wahrscheinlich hat das System den Node deshalb beendet."
+			case knapp:
+				zusatz += " Der Speicher war fast aufgebraucht – ein Pi ohne freien Speicher friert ein und muss neu gestartet werden."
+			case v.Last > 2*float64(runtime.NumCPU()):
+				zusatz += " Der Pi war kurz davor stark überlastet."
 			}
 		}
 		rot("Der vorige Lauf endete unsauber. %s%s", grund, zusatz)
@@ -469,10 +594,29 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 	if gedrosselt {
 		gelb("Der Pi hat seine Leistung gedrosselt (Hitze oder Unterspannung).")
 	}
-	if p.SpeicherMB >= 0 && p.SpeicherMB < 150 {
-		rot("Arbeitsspeicher fast voll: nur noch %d MB frei.", p.SpeicherMB)
-	} else if p.SpeicherMB >= 0 && p.SpeicherMB < 400 {
-		gelb("Arbeitsspeicher knapp: %d MB frei.", p.SpeicherMB)
+	von := ""
+	if p.GesamtMB > 0 {
+		von = fmt.Sprintf(" von %d MB", p.GesamtMB)
+	}
+	wer := ""
+	if len(p.Prozesse) > 0 {
+		wer = " Größte Verbraucher: " + diagProzText(p.Prozesse) + "."
+	}
+	if p.SpeicherMB >= 0 && (p.SpeicherMB < 150 || p.GesamtMB > 0 && p.SpeicherMB*100 < p.GesamtMB*12) {
+		rot("Arbeitsspeicher fast voll: nur noch %d MB frei%s.%s", p.SpeicherMB, von, wer)
+	} else if p.SpeicherMB >= 0 && (p.SpeicherMB < 400 && p.GesamtMB == 0 || p.GesamtMB > 0 && p.SpeicherMB*100 < p.GesamtMB*25) {
+		gelb("Arbeitsspeicher knapp: %d MB frei%s.%s", p.SpeicherMB, von, wer)
+	}
+	if p.Druck >= 10 {
+		rot("Speicherdruck: Programme mussten zuletzt %.0f %% der Zeit auf Speicher warten – der Pi steht kurz vor dem Einfrieren.", p.Druck)
+	} else if p.Druck >= 2 {
+		gelb("Speicherdruck: Programme warten zeitweise auf Speicher (%.1f %%).", p.Druck)
+	}
+	if p.GesamtMB > 0 && p.GesamtMB <= 2100 && p.SwapGes == 0 {
+		gelb("Kein Auslagerungsspeicher eingerichtet (%d MB Arbeitsspeicher). Läuft der Speicher voll, friert der Pi ein, statt nur langsamer zu werden.", p.GesamtMB)
+	}
+	if n := len(laeufe); n > 0 && laeufe[n-1].StartSek > 90 {
+		gelb("Der Start dauerte %d Sekunden – so lange nahm der Node keine Anfragen an (502).", laeufe[n-1].StartSek)
 	}
 	if p.SwapMB > 200 {
 		gelb("%d MB ausgelagert (Swap) – der Pi wird dadurch sehr langsam.", p.SwapMB)
@@ -519,7 +663,8 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 		gelb("%d Anfragen ohne Antwort des Nodes (502/504) – z. B. während eines Neustarts.", z.KeineAntwort)
 	}
 	if len(z.IPs) > 0 && z.Anfragen >= 300 {
-		if e := z.IPs[0]; e.Anfragen*100/z.Anfragen >= 50 {
+		// eine Adresse aus dem eigenen Netz ist der Betreiber selbst (R980)
+		if e := z.IPs[0]; e.Anfragen*100/z.Anfragen >= 50 && !diagEigenesNetz(e.IP) {
 			gelb("Eine Adresse (%s) stellt %d %% aller Anfragen der letzten Stunde (%d).", e.IP, e.Anfragen*100/z.Anfragen, e.Anfragen)
 		}
 	}
