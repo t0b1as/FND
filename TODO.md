@@ -33,6 +33,11 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R981:** Stabilität 71er (904 MB RAM): Der Dienst hat `MemoryHigh=45%` (≈ 407 MB) und `MemoryMax=75%` (≈ 678 MB); der Node lag vor den Ausfällen bei 386–392 MB. 
+  - `SpeicherGrenzeSetzen` (diagnose_grenze.go, Aufruf in main.go): setzt die Go-Speichermarke auf 80 % der Bremse (bzw. 60 % der Grenze, 40 % des RAM bei kleinen Rechnern ohne Dienstgrenze), außer GOMEMLIMIT ist vorgegeben.
+  - Absturzbericht: `debug.SetCrashOutput` → `<DataDir>/absturz.log`; nach dem Neustart in der Diagnose (Starts). Kein Bericht nach unsauberem Ende = vom System beendet.
+  - Diagnose zeigt dem Dienst angerechneten Speicher, Bremse/Grenze, Zähler „gebremst“/„beendet“ (cgroup memory.events).
+  - Offen: prüfen, ob die Marke reicht; sonst Speicherbedarf des Nodes senken (was wächst nach dem Start von 110 auf 360 MB?) oder die Dienstgrenzen im Installer an kleine Pis anpassen. Anlaufzeit ~130 s.
 - [x] **R980:** Diagnose nach dem ersten echten Befund vom 71er (20.12.: 5 unsaubere Enden in 24 h, davon 3 mit Neustart des ganzen Pi; vor zwei davon nur 41–54 MB Speicher frei, der Node selbst nur ~280 MB; kein Angriff – 95 % der Anfragen vom eigenen PC):
   - größte Speicherverbraucher des Systems (in jeder Messung, auch in der letzten vor einem Ausfall), eingebauter Speicher, Auslagerungsspeicher, Speicherdruck (PSI);
   - jede Messung wird gesichert (30 s statt 60 s); Warnung „Arbeitsspeicher knapp“ ins Journal;

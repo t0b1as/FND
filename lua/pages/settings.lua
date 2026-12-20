@@ -2243,7 +2243,10 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       kachel(j.speicher_mb >= 0 ? j.speicher_mb + ' MB' : '–', 'Speicher frei' + (j.gesamt_mb ? ' von ' + j.gesamt_mb + ' MB' : ''),
         j.speicher_mb >= 0 && (j.speicher_mb < 150 || (j.gesamt_mb && j.speicher_mb * 100 < j.gesamt_mb * 12)) ? 'rot' : (j.gesamt_mb && j.speicher_mb * 100 < j.gesamt_mb * 25 ? 'gelb' : '')) +
       kachel(j.swap_gesamt_mb ? j.swap_mb + ' von ' + j.swap_gesamt_mb + ' MB' : 'keiner', 'Auslagerungsspeicher', j.swap_gesamt_mb ? '' : 'gelb') +
-      kachel(j.node_mb >= 0 ? j.node_mb + ' MB' : '–', 'Speicher des Nodes') +
+      kachel(j.node_mb >= 0 ? j.node_mb + ' MB' : '–', 'Speicher des Nodes' + (d.go_marke_mb ? ' (Marke ' + d.go_marke_mb + ' MB)' : '')) +
+      (j.bremse_mb ? kachel(j.dienst_mb + ' von ' + j.bremse_mb + ' MB', 'dem Dienst angerechnet / Bremse' + (j.grenze_mb ? ' · Ende bei ' + j.grenze_mb + ' MB' : ''),
+        j.dienst_mb * 100 >= j.bremse_mb * 92 ? 'rot' : (j.dienst_mb * 100 >= j.bremse_mb * 80 ? 'gelb' : '')) +
+        kachel(j.gebremst + ' / ' + j.beendet, 'gebremst / beendet', j.beendet ? 'rot' : (j.gebremst ? 'gelb' : '')) : '') +
       kachel((j.last || 0).toFixed(2).replace('.', ','), 'Last bei ' + d.kerne + ' Kernen', j.last > 2 * d.kerne ? 'rot' : (j.last > d.kerne ? 'gelb' : '')) +
       kachel(j.temp_c ? j.temp_c.toFixed(0) + ' °C' : '–', 'Temperatur', j.temp_c >= 80 ? 'rot' : (j.temp_c >= 70 ? 'gelb' : '')) +
       kachel(j.goroutinen, 'Goroutinen') +
@@ -2257,6 +2260,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     function reihe(f){ return p.map(function(x){ return x[f]; }); }
     $('dg-verlauf').innerHTML = p.length < 2 ? '<span class="set-hint">Noch zu wenige Messwerte – die Reihe beginnt mit dem Start des Nodes.</span>' :
       graf('Speicher frei', reihe('speicher_mb'), 'MB', '#3ddc84') + graf('Speicher des Nodes', reihe('node_mb'), 'MB', '#5ec8ff') +
+      (j.bremse_mb ? graf('dem Dienst angerechnet', reihe('dienst_mb'), 'MB', '#a78bfa') + graf('gebremst (Zähler)', reihe('gebremst'), '', '#ff4d6d') : '') +
       graf('Last', reihe('last'), '', '#ffc94d') + graf('Speicherdruck', reihe('druck'), '%', '#ff4d6d') + graf('Temperatur', reihe('temp_c'), '°C', '#ff8a3d') +
       graf('Goroutinen', reihe('goroutinen'), '', '#a78bfa') + graf('offene Dateien', reihe('dateien'), '', '#2ec4c4') +
       graf('Anfragen je Minute', z.je_minute || [], '', '#5ec8ff', true) + graf('Serverfehler je Minute', z.fehler_je_minute || [], '', '#ff4d6d', true);
@@ -2266,7 +2270,9 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       return '<tr><td>' + uhr(x.start) + '</td><td>' + esc(x.revision || '') + '</td><td class="z">' + (x.start_sek ? x.start_sek + ' s' : '') + '</td><td class="' + (x.vorher_unsauber ? 'schlecht' : '') + '">' +
         (x.vorher_unsauber ? (x.system_neustart ? 'unsauber – der Pi ist neu gestartet' : 'unsauber – Node-Prozess beendet') : (x.system_neustart ? 'sauber, Pi neu gestartet' : 'sauber')) + '</td><td>' +
         (v ? uhr(v.t) + ': ' + v.speicher_mb + ' MB frei, Node ' + v.node_mb + ' MB, Last ' + (v.last || 0).toFixed(1).replace('.', ',') + ', ' + (v.temp_c || 0).toFixed(0) + ' °C' +
-          (v.prozesse && v.prozesse.length ? '<br><span class="set-hint">' + esc(v.prozesse.slice(0, 4).map(function(q){ return q.name + ' ' + q.mb + ' MB'; }).join(', ')) + '</span>' : '') : '') + '</td></tr>'; }));
+          (v.bremse_mb ? ' · Dienst ' + v.dienst_mb + ' von ' + v.bremse_mb + ' MB, gebremst ' + v.gebremst : '') +
+          (v.prozesse && v.prozesse.length ? '<br><span class="set-hint">' + esc(v.prozesse.slice(0, 4).map(function(q){ return q.name + ' ' + q.mb + ' MB'; }).join(', ')) + '</span>' : '') : '') +
+        (x.absturz ? '<details><summary class="schlecht">Absturzbericht</summary><pre class="dg-pre">' + esc(x.absturz) + '</pre></details>' : (x.vorher_unsauber && !x.system_neustart ? '<br><span class="set-hint">kein Absturzbericht – vom System beendet</span>' : '')) + '</td></tr>'; }));
     var s = z.status || {}, kopf = '';
     if (z.fehler) kopf = '<div class="dg-hinweis gelb"><i></i><span>' + esc(z.fehler) + '</span></div>';
     else kopf = '<p class="set-hint" style="margin:0 0 8px">' + (z.anfragen || 0) + ' Anfragen von ' + (z.adressen || 0) + ' Adressen · erfolgreich ' + ((s['2xx'] || 0) + (s['3xx'] || 0)) +

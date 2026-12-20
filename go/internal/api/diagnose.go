@@ -62,6 +62,12 @@ type diagProbe struct {
 	SwapGes  int        `json:"swap_gesamt_mb"`      // eingerichteter Auslagerungsspeicher
 	Druck    float64    `json:"druck"`               // Anteil der letzten 10 s, in dem Programme auf Speicher warteten (%)
 	Prozesse []diagProz `json:"prozesse,omitempty"`  // größte Speicherverbraucher
+	// R981: Speichergrenzen des Dienstes (systemd/cgroup)
+	DienstMB int `json:"dienst_mb,omitempty"` // Verbrauch, wie ihn das System dem Dienst anrechnet (mit Dateipuffer)
+	BremseMB int `json:"bremse_mb,omitempty"` // MemoryHigh: ab hier wird der Node ausgebremst
+	GrenzeMB int `json:"grenze_mb,omitempty"` // MemoryMax: ab hier wird er beendet
+	Gebremst int `json:"gebremst"`            // wie oft die Bremse gegriffen hat
+	Beendet  int `json:"beendet"`             // wie oft das System einen Prozess des Dienstes beendet hat
 }
 
 type diagProz struct {
@@ -128,6 +134,7 @@ type diagLauf struct {
 	Unsauber  bool       `json:"vorher_unsauber"` // der Lauf davor endete ohne Abmeldung
 	LetzteT   int64      `json:"letzte_messung,omitempty"`
 	LetzteVor *diagProbe `json:"letzte_probe,omitempty"`
+	Absturz   string     `json:"absturz,omitempty"`   // R981: Absturzbericht des Laufs davor (Anfang)
 	StartSek  int        `json:"start_sek,omitempty"` // R980: so lange brauchte der Node, bis er Anfragen annahm
 }
 
@@ -187,6 +194,19 @@ func (s *Server) diagMessen() diagProbe {
 		}
 	}
 	p.Prozesse = diagProzesse(6)
+	if cg := diagCgroup(); cg != "" {
+		if n := diagCgroupMB(cg, "memory.current"); n > 0 {
+			p.DienstMB = n
+		}
+		if n := diagCgroupMB(cg, "memory.high"); n > 0 {
+			p.BremseMB = n
+		}
+		if n := diagCgroupMB(cg, "memory.max"); n > 0 {
+			p.GrenzeMB = n
+		}
+		e := diagCgroupEreignisse(cg)
+		p.Gebremst, p.Beendet = e["high"], e["oom_kill"]
+	}
 	if n := diagZahl("/proc/self/status", "VmRSS"); n >= 0 {
 		p.NodeMB = n / 1024
 	}
@@ -224,6 +244,9 @@ func (s *Server) diagnoseStarten() {
 				sek, _ := strconv.ParseFloat(f[0], 64)
 				lauf.Neustart = sek > 0 && sek-anlauf < 180 // der Pi lief beim Prozessbeginn erst seit kurzem
 			}
+		}
+		if d.Laeuft && diagAbsturzVorher != "" {
+			lauf.Absturz = truncate(diagAbsturzVorher, 3000)
 		}
 		if n := len(d.Proben); d.Laeuft && n > 0 {
 			letzte := d.Proben[n-1]
@@ -559,7 +582,11 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 	}
 	if n := len(laeufe); n > 0 && laeufe[n-1].Unsauber {
 		l := laeufe[n-1]
-		grund := "Der Node-Prozess wurde beendet, ohne sich abzumelden (Absturz oder vom System beendet)."
+		grund := "Der Node-Prozess wurde vom System beendet – es gibt keinen Absturzbericht, also war es kein Programmfehler (typisch: Speichergrenze des Dienstes überschritten)."
+		if l.Absturz != "" {
+			erste := strings.TrimSpace(strings.SplitN(l.Absturz, "\n", 2)[0])
+			grund = "Der Node ist mit einem Programmfehler abgebrochen: " + truncate(erste, 200) + " (ganzer Bericht unter „Starts“)."
+		}
 		if l.Neustart {
 			grund = "Der Pi selbst ist neu gestartet (Stromausfall, Unterspannung oder Neustart des Systems)."
 		}
@@ -568,6 +595,9 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 			zusatz = fmt.Sprintf(" Letzte Messung davor (%s): %d MB Speicher frei, Node %d MB, Last %.1f, %.0f °C.", uhr(v.T), v.SpeicherMB, v.NodeMB, v.Last, v.TempC)
 			if len(v.Prozesse) > 0 {
 				zusatz += " Größte Speicherverbraucher: " + diagProzText(v.Prozesse) + "."
+			}
+			if v.BremseMB > 0 && v.DienstMB > 0 {
+				zusatz += fmt.Sprintf(" Dem Dienst waren %d MB angerechnet, gebremst wird ab %d MB (bis dahin %d-mal).", v.DienstMB, v.BremseMB, v.Gebremst)
 			}
 			knapp := v.SpeicherMB >= 0 && (v.SpeicherMB < 150 || v.GesamtMB > 0 && v.SpeicherMB*100 < v.GesamtMB*12)
 			switch {
@@ -606,6 +636,18 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 		rot("Arbeitsspeicher fast voll: nur noch %d MB frei%s.%s", p.SpeicherMB, von, wer)
 	} else if p.SpeicherMB >= 0 && (p.SpeicherMB < 400 && p.GesamtMB == 0 || p.GesamtMB > 0 && p.SpeicherMB*100 < p.GesamtMB*25) {
 		gelb("Arbeitsspeicher knapp: %d MB frei%s.%s", p.SpeicherMB, von, wer)
+	}
+	// R981: Speichergrenze des Dienstes
+	if p.BremseMB > 0 && p.DienstMB*100 >= p.BremseMB*92 {
+		rot("Der Node stößt an die Speichergrenze seines Dienstes: %d von %d MB. Ab dieser Marke bremst das System ihn aus – er antwortet dann kaum noch.", p.DienstMB, p.BremseMB)
+	} else if p.BremseMB > 0 && p.DienstMB*100 >= p.BremseMB*80 {
+		gelb("Der Node nähert sich der Speichergrenze seines Dienstes: %d von %d MB.", p.DienstMB, p.BremseMB)
+	}
+	if n := len(proben); n >= 2 && p.Gebremst > proben[0].Gebremst {
+		rot("Das System hat den Node in den letzten %d Minuten %d-mal wegen Speicher ausgebremst.", (p.T-proben[0].T)/60+1, p.Gebremst-proben[0].Gebremst)
+	}
+	if p.Beendet > 0 {
+		rot("Das System hat %d-mal einen Prozess des Dienstes wegen der Speichergrenze (%d MB) beendet.", p.Beendet, p.GrenzeMB)
 	}
 	if p.Druck >= 10 {
 		rot("Speicherdruck: Programme mussten zuletzt %.0f %% der Zeit auf Speicher warten – der Pi steht kurz vor dem Einfrieren.", p.Druck)
@@ -715,6 +757,7 @@ func (s *Server) adminDiagnose(c *gin.Context) {
 		"laeufe":          laeufe,
 		"platte":          platte,
 		"strom":           gin.H{"bekannt": uBekannt, "unterspannung": uJetzt, "unterspannung_war": uWar, "gedrosselt": gedrosselt},
+		"go_marke_mb":     diagGoGrenzeMB,
 		"zugriffe":        z,
 		"hinweise":        diagBewerten(p, proben, laeufe, z, platte, uJetzt, uWar, gedrosselt, logZahl),
 		"node_log":        logs,

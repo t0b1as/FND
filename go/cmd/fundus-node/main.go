@@ -108,6 +108,10 @@ func main() {
 	//  Storage
 	// -------------------------------------------------------------------------
 	// Bereitgelegte Wiederherstellung einspielen – VOR dem Öffnen der Datenbank.
+	// R981: Absturzbericht in eine Datei (für die Diagnose) und der Go-Laufzeit
+	// die Speichergrenze des Dienstes mitteilen, bevor sie hineinläuft.
+	api.DiagnoseAbsturzEinrichten(cfg.DataDir)
+	api.SpeicherGrenzeSetzen(log)
 	api.ApplyStagedRestore(cfg.DataDir, cfg.SeedFile, log)
 	store, err := storage.New(cfg.DataDir, log)
 	if err != nil {

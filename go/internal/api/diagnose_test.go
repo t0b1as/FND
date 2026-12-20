@@ -112,6 +112,39 @@ func TestDiagnoseR979(t *testing.T) {
 	if !diagEigenesNetz("192.168.1.5") || diagEigenesNetz("1.2.3.4") {
 		t.Fatal("eigenes Netz falsch erkannt")
 	}
+	// R981: Speichergrenze des Dienstes, Absturzbericht
+	if z := speicherZielMB(407, 678, 904); z != 325 {
+		t.Fatal("Marke aus der Bremse", z)
+	}
+	if speicherZielMB(0, 0, 904) != 361 || speicherZielMB(0, 1000, 0) != 600 || speicherZielMB(0, 0, 16000) != 0 || speicherZielMB(100, 0, 0) != 192 {
+		t.Fatal("Marke: Sonderfälle")
+	}
+	eng := diagProbe{T: jetzt.Unix(), SpeicherMB: 500, GesamtMB: 904, NodeMB: 380, DienstMB: 400, BremseMB: 407, GrenzeMB: 678, Gebremst: 40, Beendet: 2, SwapGes: 900}
+	reihe := []diagProbe{{T: jetzt.Unix() - 600, Gebremst: 10}, eng}
+	he := diagBewerten(eng, reihe, []diagLauf{{Start: time.Now().Unix(), Unsauber: true, LetzteVor: &eng}}, diagZugriffe{}, nil, false, false, false, 0)
+	te := ""
+	for _, x := range he {
+		te += x.Text + "\n"
+	}
+	for _, soll := range []string{"vom System beendet – es gibt keinen Absturzbericht", "angerechnet, gebremst wird ab 407 MB", "stößt an die Speichergrenze seines Dienstes: 400 von 407 MB", "30-mal wegen Speicher ausgebremst", "2-mal einen Prozess"} {
+		if !strings.Contains(te, soll) {
+			t.Fatalf("Hinweis fehlt: %q in\n%s", soll, te)
+		}
+	}
+	hp := diagBewerten(gut, nil, []diagLauf{{Start: time.Now().Unix(), Unsauber: true, Absturz: "panic: runtime error: index out of range [3]\n\ngoroutine 1 [running]:"}}, diagZugriffe{}, nil, false, false, false, 0)
+	if !strings.Contains(hp[0].Text, "Programmfehler abgebrochen: panic: runtime error: index out of range [3]") {
+		t.Fatalf("Absturzbericht nicht genannt: %s", hp[0].Text)
+	}
+	ad := t.TempDir()
+	_ = os.WriteFile(filepath.Join(ad, "absturz.log"), []byte("fatal error: concurrent map writes\n\ngoroutine 7"), 0o600)
+	diagAbsturzVorher = ""
+	DiagnoseAbsturzEinrichten(ad)
+	if nb, _ := os.ReadFile(filepath.Join(ad, "absturz.log")); !strings.HasPrefix(diagAbsturzVorher, "fatal error: concurrent map writes") || len(nb) != 0 {
+		t.Fatalf("Absturzbericht: %q, Datei %d Bytes", diagAbsturzVorher, len(nb))
+	}
+	if vb, _ := os.ReadFile(filepath.Join(ad, "absturz.log.vorher")); !strings.Contains(string(vb), "goroutine 7") {
+		t.Fatal("alter Bericht nicht aufbewahrt")
+	}
 	for _, soll := range []string{"endete unsauber", "Speicher war fast aufgebraucht", "Unterspannung", "nur noch 90 MB", "83 °C", "überlastet", "Datenträger fast voll", "502/504", "1.2.3.4", "Schwachstellen", "50 Warnungen"} {
 		if !strings.Contains(alle, soll) {
 			t.Fatalf("Hinweis fehlt: %q in\n%s", soll, alle)
@@ -131,11 +164,13 @@ func TestDiagnoseR979(t *testing.T) {
 	diagMu.Lock()
 	diagLaeufe, diagProben, diagBeendet = nil, nil, false
 	diagMu.Unlock()
+	diagAbsturzVorher = "panic: test"
 	s.diagnoseStarten()
+	diagAbsturzVorher = ""
 	diagMu.Lock()
 	l := append([]diagLauf(nil), diagLaeufe...)
 	diagMu.Unlock()
-	if len(l) != 2 || !l[1].Unsauber || l[1].LetzteVor == nil || l[1].LetzteVor.SpeicherMB != 77 || l[1].Revision != NodeRevision {
+	if len(l) != 2 || !l[1].Unsauber || l[1].LetzteVor == nil || l[1].LetzteVor.SpeicherMB != 77 || l[1].Absturz != "panic: test" || l[1].Revision != NodeRevision {
 		t.Fatalf("Läufe %+v", l)
 	}
 	var d diagDatei
