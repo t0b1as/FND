@@ -33,6 +33,11 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R986:** Vorhaltungs-Prüfung. Messung 71er mit R985: Start 11 s (Quittungen 1,5 s, Schlüssel 2,5 s, Chain 3,5 s) – Verdacht Quittungen bestätigt. Neuer Befund im Protokoll: 80+ Warnungen „Provider lieferte falsche Daten" in einer Minute; Speicherstichprobe 16 MB Puffer + 12,6 MB `SendAndReceive`.
+  - Ursache der Last: `challengeAndRewardHosting` holte je Ledger-Eintrag den GANZEN Chunk (bis 16 MiB, als JSON/Base64) – stündlich je Chunk und Provider, nach Fehlschlag alle 5 min erneut.
+  - Neu `Op: "proof"`: Provider antwortet mit BLAKE3(Zufallszahl ‖ 64-KiB-Ausschnitt), Verbraucher rechnet an der eigenen Kopie nach. Ganzer Chunk nur noch als Rückfall (keine eigene Kopie / Provider vor R986), höchstens 2 je Durchgang.
+  - Pause nach Fehlschlag: nicht erreichbar 30 min, nicht vorhanden 6 h, falsch 24 h. Höchstens 300 Prüfungen je Durchgang. Eine Sammelmeldung je Peer statt einer Warnung je Chunk.
+  - Offen: WARUM Provider falsche Daten liefern (Chunk-Dateien nach harten Neustarts beschädigt? `storeChunkWithOwner` schreibt ohne fsync) – Zahl je Peer steht jetzt im Protokoll; Reparatur (Chunk neu verteilen) fehlt. Verbraucher ohne eigene Kopie quittieren nur noch 2 Chunks je 5 min.
 - [x] **R985:** Anlaufzeit, zweiter Schritt. Messung 71er mit R984: 31–35 s (vorher 142 s); Datenbank 0,5–1,4 s. Rest: Dateispeicher „Verzeichnisse laden" 19–20 s, „Schlüssel" 6–7,5 s, Chain 3–4 s.
   - Node-Wallet: Adresse aus dem abgeleiteten Schlüssel statt zweiter Argon2-Ableitung (128 MiB) – halbiert „Schlüssel" und spart 128 MiB Spitze beim Start.
   - Quittungen (`receipts.json`): über 200 Stück werden sofort übernommen und im Hintergrund geprüft (Vermutung: die Signaturprüfung ist der 20-s-Brocken; unbestätigt).

@@ -142,6 +142,10 @@ type ChunkRequest struct {
 	ChunkHash string `json:"chunk_hash"`
 	Data      []byte `json:"data,omitempty"` // Chunk-Daten bei "store"
 	Receipt   []byte `json:"receipt,omitempty"` // signierte Quittung bei Op=="receipt" (Phase 2b)
+	// R986: Op=="proof" – Vorhaltungs-Nachweis über einen Ausschnitt. Data
+	// trägt die Zufallszahl; die Antwort ist BLAKE3(Zufallszahl ‖ Ausschnitt).
+	Offset int64 `json:"offset,omitempty"`
+	Length int   `json:"length,omitempty"`
 }
 
 // ChunkResponse ist die Antwort beim Chunk-Transfer-Protokoll.
@@ -213,6 +217,9 @@ type P2PAdapter interface {
 
 // FileStore verwaltet das dezentrale Filesharing.
 type FileStore struct {
+	// R986: Pause je Ledger-Eintrag nach fehlgeschlagener Vorhaltungs-Prüfung.
+	challengeMu     sync.Mutex
+	challengeWarten map[string]time.Time
 	cfg    Config
 	p2p    P2PAdapter
 	log    *zap.Logger
@@ -1624,6 +1631,20 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		fs.mu.Unlock()
 
 		resp, _ := json.Marshal(ChunkResponse{OK: true, Data: chunk, ProviderAddr: fs.providerAddrHex()})
+		return resp
+
+	case "proof":
+		// R986: Nachweis, dass der Chunk noch da ist, ohne ihn zu übertragen.
+		if len(req.Data) < 8 || len(req.Data) > 64 || req.Length <= 0 || req.Length > proofFensterMax || req.Offset < 0 {
+			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "ungültiger Nachweis-Auftrag"})
+			return resp
+		}
+		fenster, _, err := fs.chunkAusschnitt(req.ChunkHash, req.Offset, req.Length)
+		if err != nil {
+			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "chunk nicht gefunden"})
+			return resp
+		}
+		resp, _ := json.Marshal(ChunkResponse{OK: true, Data: proofWert(req.Data, fenster), ProviderAddr: fs.providerAddrHex()})
 		return resp
 
 	case "receipt":
