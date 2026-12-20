@@ -307,6 +307,10 @@ type FileStore struct {
 }
 
 // New erstellt einen FileStore.
+// Zeitmarke: vom Hauptprogramm gesetzt, hält fest, wie lange die Abschnitte
+// des Starts dauern (R984). Ohne Belegung wirkungslos.
+var Zeitmarke = func(string) {}
+
 func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 	// R782: Lässt sich das eingestellte Verzeichnis nicht anlegen – etwa weil
 	// die externe Platte nicht eingehängt ist –, auf ein Verzeichnis neben den
@@ -389,6 +393,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 		}
 	}
 
+	Zeitmarke("Dateispeicher: Reservierung")
 	fs := &FileStore{
 		cfg:    cfg,
 		p2p:    p2p,
@@ -416,6 +421,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 	//   2. Sonst: persistenter Node-Schlüssel aus <DataDir>/node.key — beim
 	//      ersten Start automatisch erzeugt, danach geladen. So bekommt jeder
 	//      User automatisch seine eigene Wallet, ohne manuelle Konfiguration.
+	Zeitmarke("Dateispeicher: Verzeichnisse laden")
 	var nodeKey *ecdsa.PrivateKey
 	if cfg.WalletPrivKey != "" {
 		keyHex := strings.TrimPrefix(cfg.WalletPrivKey, "0x")
@@ -484,6 +490,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 	// zusätzlich freigegebene Laufwerke). Jeder Chunk merkt sich, auf welchem
 	// Volume er liegt (für Lesen/Löschen). Liegt ein Chunk auf mehreren Volumes
 	// (Altbestand), gewinnt der erste Fund.
+	Zeitmarke("Dateispeicher: Schlüssel")
 	var loadChunks func(volPath, dir string)
 	loadChunks = func(volPath, dir string) {
 		entries, _ := os.ReadDir(dir)
@@ -516,6 +523,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 	// dem Update), aber bereits Chunks/Dateien existieren, die Referenzen aus
 	// den vorhandenen Manifesten rekonstruieren. So werden bestehende Chunks
 	// korrekt ihren Dateien zugeordnet, statt als "verwaist" zu gelten.
+	Zeitmarke("Dateispeicher: Chunks einlesen")
 	fs.migrateChunkRefsIfNeeded()
 
 	log.Info("FileStore bereit",

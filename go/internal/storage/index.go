@@ -117,6 +117,7 @@ func (s *Store) RebuildIndex(rt RecordType) error {
 		return nil
 	}
 	ctx := context.Background()
+	st := s.neuerStapel()
 	// Alte Index-Einträge dieses Typs entfernen.
 	prefix := fmt.Sprintf("/idx/%s/", string(rt))
 	res, err := s.db.Query(ctx, query.Query{Prefix: prefix, KeysOnly: true})
@@ -125,7 +126,7 @@ func (s *Store) RebuildIndex(rt RecordType) error {
 	}
 	for r := range res.Next() {
 		if r.Error == nil {
-			_ = s.db.Delete(ctx, datastore.NewKey(r.Key))
+			st.del(datastore.NewKey(r.Key))
 		}
 	}
 	res.Close()
@@ -137,9 +138,9 @@ func (s *Store) RebuildIndex(rt RecordType) error {
 	for _, rec := range records {
 		for _, field := range fields {
 			if val := indexFieldValue(rec, field); val != "" {
-				_ = s.db.Put(ctx, indexKey(rt, field, val), []byte(rec.ID))
+				st.put(indexKey(rt, field, val), []byte(rec.ID))
 			}
 		}
 	}
-	return nil
+	return st.ende()
 }

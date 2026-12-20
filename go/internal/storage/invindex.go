@@ -237,6 +237,7 @@ func (s *Store) RebuildInvIndex(rt RecordType) error {
 		return nil
 	}
 	ctx := context.Background()
+	st := s.neuerStapel()
 	// Alte Einträge dieses Typs entfernen.
 	prefix := fmt.Sprintf("/inv/%s/", string(rt))
 	res, err := s.db.Query(ctx, query.Query{Prefix: prefix, KeysOnly: true})
@@ -245,7 +246,7 @@ func (s *Store) RebuildInvIndex(rt RecordType) error {
 	}
 	for e := range res.Next() {
 		if e.Error == nil {
-			_ = s.db.Delete(ctx, datastore.NewKey(e.Key))
+			st.del(datastore.NewKey(e.Key))
 		}
 	}
 	res.Close()
@@ -256,10 +257,10 @@ func (s *Store) RebuildInvIndex(rt RecordType) error {
 	}
 	for _, rec := range records {
 		for _, term := range recordTerms(rec, fields) {
-			_ = s.db.Put(ctx, invTermKey(rt, term, rec.ID), []byte{1})
+			st.put(invTermKey(rt, term, rec.ID), []byte{1})
 		}
 	}
-	return nil
+	return st.ende()
 }
 
 // --- Mengen-Helfer ---

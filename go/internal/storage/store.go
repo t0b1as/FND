@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"context"
 	"encoding/json"
@@ -205,18 +206,36 @@ func New(dataDir string, log *zap.Logger) (*Store, error) {
 		log:      log,
 		peerData: make(map[string][]string),
 	}
-	// Sekundärindizes beim Start (neu) aufbauen — deckt Altbestand ab, der vor
-	// Einführung des Index angelegt wurde, und repariert evtl. Drift. Idempotent.
-	for rt := range indexedFields {
+	// R984: Die Indizes werden bei jedem Schreiben mitgepflegt (updateIndex,
+	// updateInvIndex). Bis R983 wurden sie trotzdem bei JEDEM Start gelöscht
+	// und Eintrag für Eintrag neu geschrieben – auf einem Pi über zwei Minuten,
+	// in denen der Node keine Anfragen annahm. Jetzt nur noch, wenn der Index
+	// fehlt, sein Aufbau sich geändert hat oder FUNDUS_INDEX_NEU=1 gesetzt ist.
+	erzwingen := os.Getenv("FUNDUS_INDEX_NEU") == "1"
+	for rt, felder := range indexedFields {
+		soll := indexStandSoll(felder)
+		if !erzwingen && st.indexStand("idx", rt) == soll {
+			continue
+		}
 		if err := st.RebuildIndex(rt); err != nil {
 			log.Warn("Index-Aufbau fehlgeschlagen", zap.String("type", string(rt)), zap.Error(err))
+			continue
 		}
+		st.indexStandSetzen("idx", rt, soll)
 	}
-	// Invertierten Volltext-Index (Trigramme + Kategorie) aufbauen.
-	for rt := range invTextFields {
+	// Invertierter Volltext-Index (Trigramme + Kategorie).
+	for rt, felder := range invTextFields {
+		soll := indexStandSoll(felder)
+		if !erzwingen && st.indexStand("inv", rt) == soll {
+			continue
+		}
+		beginn := time.Now()
 		if err := st.RebuildInvIndex(rt); err != nil {
 			log.Warn("Volltext-Index-Aufbau fehlgeschlagen", zap.String("type", string(rt)), zap.Error(err))
+			continue
 		}
+		st.indexStandSetzen("inv", rt, soll)
+		log.Info("Volltext-Index neu aufgebaut", zap.String("type", string(rt)), zap.Duration("dauer", time.Since(beginn)))
 	}
 	return st, nil
 }
@@ -433,7 +452,107 @@ func (s *Store) Delete(recordType RecordType, id string) error {
 
 // HardDelete entfernt einen Record dauerhaft (nur für interne Bereinigung).
 func (s *Store) HardDelete(recordType RecordType, id string) error {
-	return s.db.Delete(context.Background(), datastoreKey(recordType, id))
+	// R984: Indexeinträge mit entfernen – sie werden beim Start nicht mehr
+	// neu aufgebaut, verwaiste Einträge blieben sonst für immer liegen.
+	_, idx := indexedFields[recordType]
+	_, inv := invTextFields[recordType]
+	var prev *Record
+	if idx || inv {
+		prev, _ = s.Get(recordType, id)
+	}
+	if err := s.db.Delete(context.Background(), datastoreKey(recordType, id)); err != nil {
+		return err
+	}
+	if prev != nil && prev.DeletedAt == nil {
+		weg := *prev
+		jetzt := time.Now().UTC()
+		weg.DeletedAt = &jetzt
+		s.updateIndex(&weg, prev)
+		s.updateInvIndex(&weg, prev)
+	}
+	return nil
+}
+
+// --- Stand der Indizes (R984) ---
+
+// indexStandVersion erhöhen, wenn sich die Art ändert, wie Indexeinträge
+// gebildet werden (Schlüsselform, Trigramme, Normalisierung) – dann bauen alle
+// Nodes ihren Index beim nächsten Start einmal neu auf.
+const indexStandVersion = "1"
+
+func indexStandSoll(felder []string) string {
+	return indexStandVersion + "|" + strings.Join(felder, ",")
+}
+
+func indexStandKey(art string, rt RecordType) datastore.Key {
+	return datastore.NewKey("/" + art + "/_stand/" + string(rt))
+}
+
+func (s *Store) indexStand(art string, rt RecordType) string {
+	raw, err := s.db.Get(context.Background(), indexStandKey(art, rt))
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func (s *Store) indexStandSetzen(art string, rt RecordType, soll string) {
+	_ = s.db.Put(context.Background(), indexStandKey(art, rt), []byte(soll))
+}
+
+// stapel schreibt viele Einträge gebündelt (R984) – einzelne Schreibvorgänge
+// kosten auf einer SD-Karte ein Vielfaches.
+type stapel struct {
+	s *Store
+	b datastore.Batch
+	n int
+}
+
+func (s *Store) neuerStapel() *stapel { return &stapel{s: s} }
+
+func (st *stapel) bereit() bool {
+	if st.b == nil {
+		b, err := st.s.db.Batch(context.Background())
+		if err != nil {
+			return false
+		}
+		st.b = b
+	}
+	return true
+}
+
+func (st *stapel) put(k datastore.Key, v []byte) {
+	if !st.bereit() {
+		_ = st.s.db.Put(context.Background(), k, v)
+		return
+	}
+	_ = st.b.Put(context.Background(), k, v)
+	st.gezaehlt()
+}
+
+func (st *stapel) del(k datastore.Key) {
+	if !st.bereit() {
+		_ = st.s.db.Delete(context.Background(), k)
+		return
+	}
+	_ = st.b.Delete(context.Background(), k)
+	st.gezaehlt()
+}
+
+func (st *stapel) gezaehlt() {
+	st.n++
+	if st.n >= 2000 {
+		_ = st.ende()
+	}
+}
+
+func (st *stapel) ende() error {
+	if st.b == nil {
+		return nil
+	}
+	err := st.b.Commit(context.Background())
+	st.b, st.n = nil, 0
+	return err
 }
 
 // HandleIncoming verarbeitet eine per P2P empfangene Nachricht.
