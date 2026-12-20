@@ -365,6 +365,9 @@ type diagIP struct {
 	Gedrosset int    `json:"gedrosselt"` // 429
 	Agent     string `json:"agent"`
 	Letzte    int64  `json:"letzte"`
+	Stufe     string `json:"stufe"`  // R988: rot/gelb/gruen/""
+	Urteil    string `json:"urteil"` // R988: Einordnung in Worten
+	Name      string `json:"name,omitempty"`
 }
 
 type diagPfadZahl struct {
@@ -410,6 +413,12 @@ func diagPfadKurz(p string) string {
 
 // diagZugriffeLesen wertet das Ende des Zugriffsprotokolls aus (letzte Stunde).
 func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
+	return diagZugriffeLesenFuer(pfad, jetzt, "", 0)
+}
+
+// diagZugriffeLesenFuer: wie oben, mit Einordnung je Adresse (R988). selbst =
+// Adresse des Fragenden; nameDauer = wie lange Namen erfragt werden dürfen.
+func diagZugriffeLesenFuer(pfad string, jetzt time.Time, selbst string, nameDauer time.Duration) diagZugriffe {
 	z := diagZugriffe{JeMinute: make([]int, 60), FehlerMinute: make([]int, 60), Status: map[string]int{}}
 	f, err := os.Open(pfad)
 	if err != nil {
@@ -422,6 +431,7 @@ func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
 	}
 	ab := jetzt.Add(-time.Hour)
 	ips := map[string]*diagIP{}
+	bilder := map[string]*diagBild{}
 	verdacht := map[string]int{}
 	abgew := map[string]*diagPfadZahl{}
 	sc := bufio.NewScanner(f)
@@ -436,6 +446,7 @@ func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
 			continue
 		}
 		ip, pfad, agent := string(m[1]), string(m[4]), string(m[7])
+		methode := string(m[3])
 		status, _ := strconv.Atoi(string(m[5]))
 		if ip == "127.0.0.1" || ip == "::1" {
 			continue // der Node fragt sich selbst
@@ -460,6 +471,10 @@ func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
 		}
 		e.Anfragen++
 		e.Letzte = t.Unix()
+		if bilder[ip] == nil {
+			bilder[ip] = &diagBild{IP: ip}
+		}
+		treffer := bilder[ip].diagZaehlen(methode, pfad, status)
 		switch {
 		case status >= 500:
 			e.Fehler5++
@@ -481,7 +496,7 @@ func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
 			}
 			abgew[k].Anzahl++
 		}
-		if reDiagVerdacht.MatchString(pfad) {
+		if len(treffer) > 0 || reDiagVerdacht.MatchString(pfad) {
 			e.Verdacht++
 			z.Verdacht++
 			verdacht[diagPfadKurz(pfad)]++
@@ -500,9 +515,19 @@ func diagZugriffeLesen(pfad string, jetzt time.Time) diagZugriffe {
 		}
 		return z.IPs[i].IP < z.IPs[j].IP
 	})
+	// R988: Auffällige Adressen nicht hinter den häufigen verstecken – wer nur
+	// vier Anfragen stellt, aber alle vier Angriffsversuche sind, gehört in
+	// die Liste.
 	if len(z.IPs) > 15 {
-		z.IPs = z.IPs[:15]
+		kopf := append([]diagIP(nil), z.IPs[:15]...)
+		for _, e := range z.IPs[15:] {
+			if b := bilder[e.IP]; b != nil && (b.Verdacht > 0 || b.AnmeldungFehl > 0 || b.AdminFehl > 0) && len(kopf) < 40 {
+				kopf = append(kopf, e)
+			}
+		}
+		z.IPs = kopf
 	}
+	diagIPsEinordnen(z.IPs, bilder, selbst, nameDauer)
 	for p, n := range verdacht {
 		z.VerdachtTop = append(z.VerdachtTop, diagPfadZahl{Pfad: p, Anzahl: n})
 	}
@@ -762,9 +787,16 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 	} else if z.KeineAntwort > 0 {
 		gelb("%d Anfragen ohne Antwort des Nodes (502/504) – z. B. während eines Neustarts.", z.KeineAntwort)
 	}
+	// R988: Adressen, bei denen ein Angriffsversuch Erfolg hatte oder die
+	// Passwörter raten, stehen ganz oben.
+	for _, e := range z.IPs {
+		if e.Stufe == "rot" {
+			rot("Adresse %s: %s. In der Tabelle „Zugriffe“ auf die Adresse klicken.", e.IP, e.Urteil)
+		}
+	}
 	if len(z.IPs) > 0 && z.Anfragen >= 300 {
 		// eine Adresse aus dem eigenen Netz ist der Betreiber selbst (R980)
-		if e := z.IPs[0]; e.Anfragen*100/z.Anfragen >= 50 && !diagEigenesNetz(e.IP) {
+		if e := z.IPs[0]; e.Anfragen*100/z.Anfragen >= 50 && !diagEigenesNetz(e.IP) && !strings.HasPrefix(e.Urteil, "du selbst") {
 			gelb("Eine Adresse (%s) stellt %d %% aller Anfragen der letzten Stunde (%d).", e.IP, e.Anfragen*100/z.Anfragen, e.Anfragen)
 		}
 	}
@@ -798,7 +830,7 @@ func (s *Server) adminDiagnose(c *gin.Context) {
 	proben := append([]diagProbe(nil), diagProben...)
 	laeufe := append([]diagLauf(nil), diagLaeufe...)
 	diagMu.Unlock()
-	z := diagZugriffeLesen(diagZugriffLog, time.Now())
+	z := diagZugriffeLesenFuer(diagZugriffLog, time.Now(), diagAnfrager(c), 1500*time.Millisecond)
 	platte := datentraeger(s.cfg.DataDir)
 	uJetzt, uWar, gedrosselt, uBekannt := diagUnterspannung()
 	logs, logZahl := DiagnoseLog()

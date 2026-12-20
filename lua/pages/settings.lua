@@ -2204,6 +2204,12 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
 .dg-tab td { padding:4px 10px 4px 0; border-top:1px solid var(--border,#2a2f40); vertical-align:top; font-variant-numeric:tabular-nums; }
 .dg-tab td.z { text-align:right; } .dg-tab th.z { text-align:right; }
 .dg-tab .schlecht { color:#ff4d6d; } .dg-tab .warn { color:#ffc94d; }
+.dg-tab .gut { color:#4dd08a; }
+.dg-ip { background:none; border:0; padding:0; color:var(--accent,#6ea8ff); cursor:pointer; font:inherit; text-decoration:underline dotted; }
+.dg-adr { border:1px solid var(--border,#2a2f40); border-radius:10px; padding:12px 14px; margin:10px 0; }
+.dg-adr-kopf { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:15px; }
+.dg-adr code { font-size:11.5px; word-break:break-all; }
+.dg-adr-zeilen { max-height:420px; overflow:auto; }
 .dg-det { margin-top:10px; } .dg-det summary { cursor:pointer; font-size:13.5px; }
 .dg-pre { font-size:11.5px; white-space:pre-wrap; word-break:break-word; max-height:320px; overflow:auto; background:rgba(0,0,0,.25); border-radius:8px; padding:10px; margin:8px 0 0; }
 </style>
@@ -2284,17 +2290,53 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     else kopf = '<p class="set-hint" style="margin:0 0 8px">' + (z.anfragen || 0) + ' Anfragen von ' + (z.adressen || 0) + ' Adressen · erfolgreich ' + ((s['2xx'] || 0) + (s['3xx'] || 0)) +
       ' · abgelehnt/nicht gefunden ' + (s['4xx'] || 0) + ' · Serverfehler ' + (s['5xx'] || 0) + ' · verdächtig ' + (z.verdaechtig || 0) + '</p>';
     $('dg-zugriffe').innerHTML = kopf +
-      '<div class="dg-tab">' + tabelle(['Adresse', '#Anfragen', '#4xx', '#5xx', '#gedrosselt', '#verdächtig', 'zuletzt', 'Programm'], (z.ips || []).map(function(e){
-        return '<tr><td>' + esc(e.ip) + '</td><td class="z">' + e.anfragen + '</td><td class="z">' + e.fehler_4xx + '</td><td class="z' + (e.fehler_5xx ? ' schlecht' : '') + '">' + e.fehler_5xx +
+      '<div class="dg-tab">' + tabelle(['Adresse', 'Einordnung', '#Anfragen', '#4xx', '#5xx', '#gedrosselt', '#verdächtig', 'zuletzt', 'Programm'], (z.ips || []).map(function(e){
+        return '<tr><td><button type="button" class="dg-ip" data-ip="' + esc(e.ip) + '" title="Diese Adresse untersuchen">' + esc(e.ip) + '</button>' + (e.name ? '<br><span class="set-hint">' + esc(e.name) + '</span>' : '') +
+          '</td><td class="' + (e.stufe === 'rot' ? 'schlecht' : (e.stufe === 'gelb' ? 'warn' : (e.stufe === 'gruen' ? 'gut' : ''))) + '">' + esc(e.urteil || '') + '</td><td class="z">' + e.anfragen + '</td><td class="z">' + e.fehler_4xx + '</td><td class="z' + (e.fehler_5xx ? ' schlecht' : '') + '">' + e.fehler_5xx +
           '</td><td class="z' + (e.gedrosselt ? ' warn' : '') + '">' + e.gedrosselt + '</td><td class="z' + (e.verdaechtig ? ' warn' : '') + '">' + e.verdaechtig + '</td><td>' + uhr(e.letzte) + '</td><td>' + esc(e.agent) + '</td></tr>'; })) + '</div>' +
+      '<p class="set-hint" style="margin:6px 0 0">Auf eine Adresse klicken, um alle ihre Anfragen und eine Einschätzung zu sehen.</p><div id="dg-adresse"></div>' +
       '<h4 class="dg-h">Suche nach Schwachstellen</h4><div class="dg-tab">' + tabelle(['Pfad', '#Anzahl'], (z.verdaechtig_pfade || []).map(function(e){ return '<tr><td>' + esc(e.pfad) + '</td><td class="z">' + e.anzahl + '</td></tr>'; })) + '</div>' +
       '<h4 class="dg-h">Abgewiesen (Anmeldung nötig, gesperrt, gedrosselt)</h4><div class="dg-tab">' + tabelle(['Pfad', '#Status', '#Anzahl'], (z.abgewiesen || []).map(function(e){ return '<tr><td>' + esc(e.pfad) + '</td><td class="z">' + e.status + '</td><td class="z">' + e.anzahl + '</td></tr>'; })) + '</div>' +
       '<h4 class="dg-h">Letzte Serverfehler</h4><div class="dg-tab">' + tabelle(['Zeit', '#Status', 'Pfad', 'Adresse'], (z.serverfehler || []).slice().reverse().map(function(e){ return '<tr><td>' + uhr(e.t) + '</td><td class="z schlecht">' + e.status + '</td><td>' + esc(e.pfad) + '</td><td>' + esc(e.ip) + '</td></tr>'; })) + '</div>';
+    if (dgOffen) adresse(dgOffen, true);
     var lg = d.node_log || [];
     $('dg-logzahl').textContent = '(' + (d.node_log_anzahl || 0) + ' seit dem Start)';
     $('dg-log').textContent = lg.length ? lg.slice().reverse().map(function(x){ return uhr(x.t) + '  ' + x.stufe.toUpperCase() + '  ' + x.text; }).join('\n') : 'Keine Warnungen oder Fehler seit dem Start.';
     $('dg-nginx').textContent = (d.nginx_fehler || []).slice().reverse().join('\n') || 'Keine Einträge (oder Protokoll nicht lesbar).';
   }
+  // R988: eine Adresse untersuchen
+  var dgOffen = '';
+  function groesse(n){ return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : (n >= 1024 ? Math.round(n / 1024) + ' kB' : n + ' B'); }
+  function zaehlText(o){ return Object.keys(o || {}).sort().map(function(k){ return k + ': ' + o[k]; }).join(' · '); }
+  function adresse(ip, still){
+    var ziel = $('dg-adresse'); if (!ziel) return;
+    dgOffen = ip;
+    if (!still) ziel.innerHTML = '<div class="dg-adr"><p class="set-hint">Untersuche ' + esc(ip) + ' …</p></div>';
+    fetch('/api/v1/admin/diagnose/adresse?ip=' + encodeURIComponent(ip), {credentials: 'same-origin'}).then(function(r){ return r.json(); }).then(function(a){
+      if (dgOffen !== ip || !$('dg-adresse')) return;
+      if (a.error || a.fehler) { $('dg-adresse').innerHTML = '<div class="dg-adr"><p class="schlecht">' + esc(a.error || a.fehler) + '</p></div>'; return; }
+      var farbe = a.stufe === 'rot' ? 'rot' : (a.stufe === 'gelb' ? 'gelb' : 'gruen');
+      var h = '<div class="dg-adr"><div class="dg-adr-kopf"><b>' + esc(a.ip) + '</b><button type="button" class="btn" id="dg-adr-zu" style="width:auto;padding:2px 10px">Schließen</button></div>' +
+        '<div class="dg-hinweis ' + farbe + '"><i></i><span>' + esc(a.urteil) + '</span></div>' +
+        '<p class="set-hint" style="margin:6px 0">' +
+        (a.privat ? 'Adresse aus dem eigenen Netz.' : (a.name ? 'Name der Adresse: <b>' + esc(a.name) + '</b>' + (a.name_bestaetigt ? ' (bestätigt)' : ' (nicht bestätigt – der Name zeigt nicht zurück auf die Adresse)') + '.' : 'Zur Adresse ist kein Name hinterlegt.')) +
+        '<br>' + a.anfragen + ' Anfragen' + (a.erste ? ' zwischen ' + uhr(a.erste) + ' und ' + uhr(a.letzte) : '') + ' · übertragen ' + groesse(a.bytes || 0) +
+        '<br>Antworten: ' + esc(zaehlText(a.status)) + ' · Methoden: ' + esc(zaehlText(a.methoden)) +
+        (a.protokoll_ab ? '<br>Das Protokoll reicht zurück bis ' + uhr(a.protokoll_ab) + '.' : '') + '</p>';
+      if ((a.muster || []).length) h += '<h4 class="dg-h">Was die Adresse versucht hat</h4><div class="dg-tab">' + tabelle(['Muster', 'Bedeutung', '#Anfragen', '#mit Erfolg', 'Beispiel'], a.muster.map(function(m){
+        return '<tr><td>' + esc(m.name) + '</td><td>' + esc(m.was) + '</td><td class="z">' + m.anzahl + '</td><td class="z' + (m.erfolg ? ' schlecht' : '') + '">' + m.erfolg + '</td><td><code>' + esc(m.beispiel) + '</code></td></tr>'; })) + '</div>';
+      h += '<h4 class="dg-h">Programme</h4><div class="dg-tab">' + tabelle(['Kennung', '#Anfragen'], (a.programme || []).map(function(p){ return '<tr><td>' + esc(p.pfad || 'ohne Angabe') + '</td><td class="z">' + p.anzahl + '</td></tr>'; })) + '</div>' +
+        '<h4 class="dg-h">Anfragen' + (a.gekuerzt ? ' (die letzten ' + a.zeilen.length + ')' : '') + '</h4><div class="dg-tab dg-adr-zeilen">' + tabelle(['Zeit', 'Methode', 'Pfad', '#Status', '#Größe', 'Muster'], (a.zeilen || []).slice().reverse().map(function(q){
+          var st = q.status >= 500 ? 'schlecht' : (q.status >= 400 ? 'warn' : '');
+          return '<tr><td>' + uhr(q.t) + '</td><td>' + esc(q.methode) + '</td><td><code>' + esc(q.pfad) + '</code></td><td class="z ' + st + '">' + q.status + '</td><td class="z">' + groesse(q.bytes || 0) + '</td><td class="' + (q.muster ? 'warn' : '') + '">' + esc(q.muster || '') + '</td></tr>'; })) + '</div></div>';
+      $('dg-adresse').innerHTML = h;
+      $('dg-adr-zu').onclick = function(){ dgOffen = ''; $('dg-adresse').innerHTML = ''; };
+    }).catch(function(){ if (!still && $('dg-adresse')) $('dg-adresse').innerHTML = '<div class="dg-adr"><p class="schlecht">Abfrage fehlgeschlagen.</p></div>'; });
+  }
+  document.addEventListener('click', function(ev){
+    var b = ev.target && ev.target.closest ? ev.target.closest('.dg-ip') : null;
+    if (b) adresse(b.getAttribute('data-ip'));
+  });
   var laeuft = false;
   function laden(){
     if (laeuft) return; laeuft = true;

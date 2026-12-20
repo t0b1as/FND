@@ -16,6 +16,7 @@ package api
 // (ApplyStagedRestore in main.go).
 
 import (
+	"sort"
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
@@ -61,6 +62,7 @@ type backupState struct {
 	LastTime  int64  `json:"last_time,omitempty"`
 	LastSize  int64  `json:"last_size,omitempty"`
 	LastError string `json:"last_error,omitempty"`
+	LastTry   int64  `json:"last_try,omitempty"` // R987: letzter Versuch, auch erfolgloser
 }
 
 var (
@@ -100,6 +102,8 @@ func backupLookupID(pw string) string {
 // Nicht sichern: neu ladbar/erzeugbar oder flüchtig.
 func backupSkip(name string, isDir bool) bool {
 	switch name {
+	case "diagnose", "diagnose.json", "absturz.log", "astwechsel.pending": // R987: Messdaten, kein Bestand
+		return true
 	case "chain", "blocks", "chain.db", "chunks", "thumb-cache", "tmp", "storage.alloc",
 		"status.json", "update-status.json", ".finalizing", ".fundus-wtest", "orphan-suspects.json",
 		"chain-move.pending", "restore-staging", "restore.pending", "restored-etc":
@@ -111,8 +115,54 @@ func backupSkip(name string, isDir bool) bool {
 	return false
 }
 
+// backupUmfang misst, was gesichert würde, OHNE etwas zu lesen (R987): Summe
+// und die größten Einträge der obersten Ebene.
+func (s *Server) backupUmfang() (int64, string) {
+	root := s.cfg.DataDir
+	je := map[string]int64{}
+	var summe int64
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || p == root {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		top := strings.SplitN(rel, string(filepath.Separator), 2)[0]
+		if backupSkip(top, info.IsDir()) || (info.Mode()&os.ModeSymlink) != 0 {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !info.IsDir() {
+			je[top] += info.Size()
+			summe += info.Size()
+		}
+		return nil
+	})
+	namen := make([]string, 0, len(je))
+	for n := range je {
+		namen = append(namen, n)
+	}
+	sort.Slice(namen, func(i, j int) bool { return je[namen[i]] > je[namen[j]] })
+	var teile []string
+	for i, n := range namen {
+		if i >= 4 {
+			break
+		}
+		teile = append(teile, fmt.Sprintf("%s %d MB", n, je[n]>>20))
+	}
+	return summe, strings.Join(teile, ", ")
+}
+
 // buildBackupArchive: tar.gz mit data/… und etc/… (in den Speicher).
 func (s *Server) buildBackupArchive() ([]byte, error) {
+	// R987: erst messen, dann lesen. Bis R986 wurde bis zur Grenze alles in
+	// den Arbeitsspeicher gepackt und erst dann abgebrochen – auf einem Pi
+	// mit 1 GB war das die stündliche Speicherspitze.
+	if summe, groesste := s.backupUmfang(); summe > backupMaxBytes {
+		return nil, fmt.Errorf("Datenmenge %d MB über der Grenze von %d MB – Sicherung nicht begonnen (größte Einträge: %s)",
+			summe>>20, backupMaxBytes>>20, groesste)
+	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -220,6 +270,7 @@ func (s *Server) runBackup(ctx context.Context) error {
 	}
 	fail := func(err error) error {
 		st.LastError = err.Error()
+		st.LastTry = time.Now().Unix()
 		s.saveBackupState(st)
 		return err
 	}
@@ -297,7 +348,11 @@ func (s *Server) backupLoop() {
 	time.Sleep(10 * time.Minute)
 	for {
 		st := s.loadBackupState()
-		if st.Enabled && time.Since(time.Unix(st.LastTime, 0)) >= backupInterval {
+		// R987: Auch ein FEHLGESCHLAGENER Versuch zählt für den Abstand. Vorher
+		// wurde eine zu große Sicherung jede Stunde neu begonnen – und jedes
+		// Mal bis zur Grenze in den Arbeitsspeicher gelesen.
+		if st.Enabled && time.Since(time.Unix(st.LastTime, 0)) >= backupInterval &&
+			time.Since(time.Unix(st.LastTry, 0)) >= backupInterval {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 			if err := s.runBackup(ctx); err != nil && s.log != nil {
 				s.log.Warn("Sicherung fehlgeschlagen", zap.Error(err))

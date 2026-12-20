@@ -33,6 +33,17 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R988:** Diagnose: Adressen einordnen und einzeln untersuchen (Anlass: `curl/8.5.0` mit eingeschleustem VB-Code in der Adresszeile).
+  - `diagnose_adresse.go`: 11 Angriffsmuster mit Erklärung (`diagMusterListe`), Einordnung je Adresse (`diagEinordnen`: Erfolg eines Angriffsversuchs / Passwort-Raten = rot; Schwachstellensuche abgewiesen, falscher Suchmaschinen-Name = gelb; du selbst, eigenes Netz, bestätigte Suchmaschine = grün), Rückwärtsauflösung mit Gegenprobe und 12 h Gedächtnis.
+  - `GET /api/v1/admin/diagnose/adresse?ip=`: alle Anfragen der Adresse aus dem Protokoll (letzte 250), Muster mit Beispiel, Programme, Antworten.
+  - Übersicht: Spalte „Einordnung", Adresse anklickbar; auffällige Adressen fallen nicht mehr aus der Liste der 15 häufigsten. „Erfolg" nur, wenn das Muster im Pfad steht (nicht bloß im Parameter einer gewöhnlichen Seite).
+  - Offen: P2P-Verbindungen (libp2p) sind nicht erfasst – nur HTTP über nginx; Sperren einer Adresse aus der Ansicht; Herkunftsland/Netzbetreiber (bräuchte fremden Dienst); Protokoll reicht nur 6 MB zurück.
+- [x] **R987:** Speicherspitze durch die Sicherung. Messung 71er mit R986: 85 min ohne Neustart und ohne 502/504, „falsche Daten" nur noch 2 Sammelmeldungen. Aber: Node zeitweise 608 MB, frei 70 MB; im Protokoll 2× „Sicherung fehlgeschlagen: Datenmenge über 200 MB".
+  - Ursache: `buildBackupArchive` packte bis zur Grenze alles in den Arbeitsspeicher und brach erst dann ab; `backupLoop` versuchte es nach einem Fehlschlag jede Stunde neu.
+  - `backupUmfang`: erst messen (ohne zu lesen), bei Überschreitung gar nicht beginnen; Meldung nennt die vier größten Einträge.
+  - Fehlversuch zählt für den Tagesabstand (`LastTry`). Messdaten (diagnose/, absturz.log) werden nicht mehr gesichert.
+  - „Peer-Discovery langsam" erst ab 20 s (106 von 123 Warnungen waren diese).
+  - Offen: Sicherung am 71er läuft weiterhin nicht – nach der neuen Meldung entscheiden, was ausgenommen wird oder ob in eine Datei statt in den Speicher gepackt wird. Grundstand des Nodes (363 MB) weiter ungeklärt.
 - [x] **R986:** Vorhaltungs-Prüfung. Messung 71er mit R985: Start 11 s (Quittungen 1,5 s, Schlüssel 2,5 s, Chain 3,5 s) – Verdacht Quittungen bestätigt. Neuer Befund im Protokoll: 80+ Warnungen „Provider lieferte falsche Daten" in einer Minute; Speicherstichprobe 16 MB Puffer + 12,6 MB `SendAndReceive`.
   - Ursache der Last: `challengeAndRewardHosting` holte je Ledger-Eintrag den GANZEN Chunk (bis 16 MiB, als JSON/Base64) – stündlich je Chunk und Provider, nach Fehlschlag alle 5 min erneut.
   - Neu `Op: "proof"`: Provider antwortet mit BLAKE3(Zufallszahl ‖ 64-KiB-Ausschnitt), Verbraucher rechnet an der eigenen Kopie nach. Ganzer Chunk nur noch als Rückfall (keine eigene Kopie / Provider vor R986), höchstens 2 je Durchgang.

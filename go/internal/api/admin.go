@@ -52,6 +52,7 @@ func (s *Server) registerAdminRoutes() {
 		g.POST("/paypal", s.paypalSpeichern)                           // R922
 		g.POST("/paypal/versand", s.paypalVersandSetzen)               // R922
 		g.GET("/diagnose", s.adminDiagnose) // R979: Zustand, Starts, Zugriffe, Auffälligkeiten
+		g.GET("/diagnose/adresse", s.adminDiagnoseAdresse) // R988: eine Adresse untersuchen
 		g.GET("/seo", s.seoZeigen) // R967: Suchmaschinen (Bing-Bestätigung, IndexNow)
 		g.POST("/seo", s.seoSpeichern)
 		g.POST("/seo/indexnow", s.seoAllesMelden)
