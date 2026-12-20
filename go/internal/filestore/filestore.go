@@ -394,15 +394,25 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 	}
 
 	Zeitmarke("Dateispeicher: Reservierung")
+	// R985: einzeln laden und messen – zusammen kosteten diese Dateien am
+	// 71er rund 20 Sekunden.
+	ladeRefs := newChunkRefIndex(cfg.DataDir)
+	Zeitmarke("Dateispeicher: Chunk-Verweise")
+	ladeRepl := newChunkReplicasIndex(cfg.DataDir)
+	Zeitmarke("Dateispeicher: Replikat-Wünsche")
+	ladeLedger := newHostingLedger(cfg.DataDir)
+	Zeitmarke("Dateispeicher: Vorhaltungs-Buch")
+	ladeQuittungen := newReceiptStore(cfg.DataDir, log)
+	Zeitmarke("Dateispeicher: Quittungen")
 	fs := &FileStore{
 		cfg:    cfg,
 		p2p:    p2p,
 		log:    log,
 		chunks: make(map[string]string),
 		volumes: newVolumeManager(cfg.DataDir, log),
-		chunkRefs: newChunkRefIndex(cfg.DataDir),
-		chunkReplicas: newChunkReplicasIndex(cfg.DataDir),
-		hostingLedger: newHostingLedger(cfg.DataDir),
+		chunkRefs: ladeRefs,
+		chunkReplicas: ladeRepl,
+		hostingLedger: ladeLedger,
 		shared: NewSharedStore(cfg.DataDir),
 		localIdx: NewLocalIndex(cfg.DataDir),
 		// Max. 8 gleichzeitige Chunk-Fetches → höchstens ~128 MiB Chunk-Buffer
@@ -410,7 +420,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 		fetchSem: make(chan struct{}, 8),
 		replicaSem: make(chan struct{}, 3),
 		remoteConsumed: newRemoteConsumed(cfg.DataDir),
-		receipts: newReceiptStore(cfg.DataDir, log),
+		receipts: ladeQuittungen,
 	}
 
 	// Identität für Quittungen ableiten (Phase 2b). Der Node braucht einen
@@ -421,7 +431,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 	//   2. Sonst: persistenter Node-Schlüssel aus <DataDir>/node.key — beim
 	//      ersten Start automatisch erzeugt, danach geladen. So bekommt jeder
 	//      User automatisch seine eigene Wallet, ohne manuelle Konfiguration.
-	Zeitmarke("Dateispeicher: Verzeichnisse laden")
+	Zeitmarke("Dateispeicher: übrige Verzeichnisse")
 	var nodeKey *ecdsa.PrivateKey
 	if cfg.WalletPrivKey != "" {
 		keyHex := strings.TrimPrefix(cfg.WalletPrivKey, "0x")

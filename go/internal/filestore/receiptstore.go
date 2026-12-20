@@ -145,10 +145,47 @@ func (rs *receiptStore) load() {
 		}
 		return
 	}
+	// Beim Laden erneut verifizieren — schützt vor manipulierter Datei.
+	// R985: Eine Signaturprüfung kostet auf einem Pi mehrere Millisekunden;
+	// bei vielen Quittungen hielt das den Start des ganzen Nodes auf. Große
+	// Bestände werden deshalb sofort übernommen und im Hintergrund geprüft –
+	// ungültige fallen dann wieder heraus. Die Chain prüft jede Quittung beim
+	// Einlösen ohnehin selbst.
+	if len(list) <= receiptsSofortPruefen {
+		for _, r := range list {
+			if r.VerifyReceipt() == nil {
+				rs.pending[r.ReceiptID()] = r
+			}
+		}
+		return
+	}
 	for _, r := range list {
-		// Beim Laden erneut verifizieren — schützt vor manipulierter Datei.
+		rs.pending[r.ReceiptID()] = r
+	}
+	go rs.nachpruefen(list)
+}
+
+// receiptsSofortPruefen: bis zu dieser Zahl wird beim Laden sofort geprüft.
+const receiptsSofortPruefen = 200
+
+func (rs *receiptStore) nachpruefen(list []chain.Receipt) {
+	ungueltig := 0
+	for i := range list {
+		r := list[i]
 		if r.VerifyReceipt() == nil {
-			rs.pending[r.ReceiptID()] = r
+			continue
+		}
+		rs.mu.Lock()
+		delete(rs.pending, r.ReceiptID())
+		rs.mu.Unlock()
+		ungueltig++
+	}
+	if ungueltig > 0 {
+		rs.mu.Lock()
+		rs.persistLocked()
+		rs.mu.Unlock()
+		if rs.log != nil {
+			rs.log.Warn("Ungültige Quittungen aus der Datei entfernt", zap.Int("anzahl", ungueltig))
 		}
 	}
 }

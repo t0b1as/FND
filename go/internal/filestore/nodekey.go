@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/fundus/node/internal/chain"
 
 	"github.com/fundus/node/internal/identity"
 )
@@ -58,7 +59,10 @@ func loadOrCreateNodeWallet(keyDir string) (*NodeWalletInfo, error) {
 		if err != nil {
 			return nil, fmt.Errorf("filestore: node.seed unlesbar: %w", err)
 		}
-		addr, _ := identity.DeriveNodeAddressFromSeed(words)
+		// R985: Adresse aus dem eben abgeleiteten Schlüssel bilden statt die
+		// Schlüsselableitung (128 MiB, mehrere Sekunden auf einem Pi) ein
+		// zweites Mal laufen zu lassen. Ergebnis identisch (Test).
+		addr := chain.PubkeyToAddress(&key.PublicKey).Hex()
 		return &NodeWalletInfo{Key: key, Address: addr, Created: false, FromSeed: true}, nil
 	}
 

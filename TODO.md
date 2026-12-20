@@ -33,6 +33,12 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R985:** Anlaufzeit, zweiter Schritt. Messung 71er mit R984: 31–35 s (vorher 142 s); Datenbank 0,5–1,4 s. Rest: Dateispeicher „Verzeichnisse laden" 19–20 s, „Schlüssel" 6–7,5 s, Chain 3–4 s.
+  - Node-Wallet: Adresse aus dem abgeleiteten Schlüssel statt zweiter Argon2-Ableitung (128 MiB) – halbiert „Schlüssel" und spart 128 MiB Spitze beim Start.
+  - Quittungen (`receipts.json`): über 200 Stück werden sofort übernommen und im Hintergrund geprüft (Vermutung: die Signaturprüfung ist der 20-s-Brocken; unbestätigt).
+  - Zeitmarken je Datei: Chunk-Verweise, Replikat-Wünsche, Vorhaltungs-Buch, Quittungen, übrige Verzeichnisse.
+  - Abmelden der Diagnose vor dem Sichern des Suchindex: `sudo reboot` zählte als unsauberes Ende.
+  - Offen: je nach Messung den tatsächlichen Brocken im Dateispeicher angehen; Astwechsel ohne Prozess-Neustart; Speicher des Nodes außerhalb der Go-Laufzeit.
 - [x] **R984:** Anlaufzeit. Zeitmarken vom 71er (R983): 142 s, davon **124 s „Datenbank"** – `storage.New` löschte bei jedem Start den Feld- und den Volltext-Index (Trigramme) und schrieb sie Eintrag für Eintrag neu, obwohl `Put` sie ohnehin mitpflegt.
   - Stand-Schlüssel `/idx/_stand/<typ>`, `/inv/_stand/<typ>`: Neuaufbau nur noch, wenn er fehlt, `indexStandVersion`/Felder sich ändern oder `FUNDUS_INDEX_NEU=1`. Neuaufbau schreibt gebündelt (2000 je Stapel).
   - `HardDelete` räumt Indexeinträge mit auf (vorher blieb das dem Neuaufbau überlassen).
