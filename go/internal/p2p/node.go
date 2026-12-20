@@ -460,6 +460,13 @@ func (n *Node) Publish(ctx context.Context, topicName string, data []byte) error
 }
 
 // Peers gibt eine Liste aktuell bekannter Peer-IDs zurück.
+// PeerCount: Zahl der verbundenen Peers (R983).
+func (n *Node) PeerCount() int {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return len(n.peers)
+}
+
 func (n *Node) Peers() []peer.ID {
 	n.mu.RLock()
 	defer n.mu.RUnlock()

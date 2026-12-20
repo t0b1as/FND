@@ -104,6 +104,7 @@ func main() {
 		syscall.SIGTERM, os.Interrupt)
 	defer cancel()
 
+	api.DiagnosePhase("Konfiguration") // R982
 	// -------------------------------------------------------------------------
 	//  Storage
 	// -------------------------------------------------------------------------
@@ -120,6 +121,7 @@ func main() {
 	defer store.Close()
 	log.Info("Storage ready", zap.String("path", cfg.DataDir))
 
+	api.DiagnosePhase("Datenbank") // R982
 	// -------------------------------------------------------------------------
 	//  P2P-Node
 	// -------------------------------------------------------------------------
@@ -141,6 +143,7 @@ func main() {
 		zap.Strings("addrs", node.Addrs()),
 	)
 
+	api.DiagnosePhase("P2P-Netz") // R982
 	// -------------------------------------------------------------------------
 	//  Dezentraler Update-Empfänger
 	// -------------------------------------------------------------------------
@@ -254,6 +257,7 @@ func main() {
 		go poller.Run(ctx)
 	}
 
+	api.DiagnosePhase("Update-Prüfung") // R982
 	// -------------------------------------------------------------------------
 	//  LLM-Analyzer (optional)
 	// -------------------------------------------------------------------------
@@ -292,6 +296,7 @@ func main() {
 		}()
 	}
 
+	api.DiagnosePhase("KI") // R982
 	// -------------------------------------------------------------------------
 	//  Smartmeter-Reader (optional)
 	// -------------------------------------------------------------------------
@@ -374,6 +379,7 @@ func main() {
 	// -------------------------------------------------------------------------
 	//  FND Shop (SOL → FND, optional)
 	// -------------------------------------------------------------------------
+	api.DiagnosePhase("Zähler") // R982
 	// -------------------------------------------------------------------------
 	//  Dezentrales Filesharing (optional)
 	// -------------------------------------------------------------------------
@@ -483,6 +489,7 @@ func main() {
 		log.Info("Kein Speicherangebot an andere – eigene Dateien und Freigaben laufen normal")
 	}
 
+	api.DiagnosePhase("Dateispeicher") // R982
 	// -------------------------------------------------------------------------
 	//  Topologie-Manager
 	// -------------------------------------------------------------------------
@@ -615,7 +622,9 @@ func main() {
 					zap.String("tx", hex.EncodeToString(h[:8])+"…"))
 			}
 			var expected [32]byte
+			api.DiagnosePhase("Vorbereitung der Chain") // R982
 			bc, err := chain.NewBlockchain(chainDir, proposer, genesis, expected)
+			api.DiagnosePhase("Chain laden") // R982
 			if err != nil {
 				log.Error("Chain-Initialisierung fehlgeschlagen", zap.Error(err))
 				// Automatische Selbstheilung bei Inkompatibilität: Ein State-Root-
@@ -718,6 +727,7 @@ func main() {
 					// nächsten Neustart keinen Block.
 					if canSign {
 						api.ProducerRunning.Store(true)
+						astwechselMerker = filepath.Join(cfg.DataDir, "astwechsel.pending") // R983
 						go runBlockProductionLoop(ctx, bc, mempool, node, log)
 					}
 				} else {
@@ -744,6 +754,7 @@ func main() {
 					// der gemeinsame Teil bleibt, nachgeladen wird nur der Rest.
 					if err := bc.RewindTo(ancestor); err == nil {
 						log.Warn("Chain: Astwechsel – Rückbau bis zum gemeinsamen Vorfahren, Neustart", zap.String("grund", reason), zap.Uint64("vorfahr", ancestor))
+						astwechselVermerken(cfg.DataDir, reason) // R983
 						os.Exit(3)
 					} else {
 						log.Warn("Chain: Rückbau nicht möglich – sichere ganze Chain", zap.Error(err))
@@ -754,6 +765,7 @@ func main() {
 						log.Error("Chain: Sichern für Astwechsel fehlgeschlagen – kein Wechsel", zap.Error(err))
 						return
 					}
+					astwechselVermerken(cfg.DataDir, reason) // R983
 					os.Exit(3)
 				})
 			}
@@ -917,6 +929,7 @@ func main() {
 		log.Info("FND shop disabled (set FUNDUS_SHOP_ENABLED=true and FUNDUS_SHOP_RECEIVE_ADDR)")
 	}
 
+	api.DiagnosePhase("Dienste nach der Chain") // R982
 	// -------------------------------------------------------------------------
 	//  REST-API
 	// -------------------------------------------------------------------------
@@ -1079,6 +1092,41 @@ func isReplayIncompatibility(err error) bool {
 		strings.Contains(msg, "Schema-Version inkompatibel")
 }
 
+// astwechselMerker: Datei, die einen Neustart wegen eines Astwechsels vermerkt (R983).
+var astwechselMerker string
+
+func astwechselVermerken(dataDir, grund string) {
+	_ = os.WriteFile(filepath.Join(dataDir, "astwechsel.pending"), []byte(time.Now().Format(time.RFC3339)+" "+grund+"\n"), 0o600)
+	api.DiagnoseGeplantesEnde(dataDir, "Astwechsel der Chain: "+grund)
+}
+
+// produktionWarten entscheidet, ob der Validator mit dem Bauen noch wartet.
+//
+//   - Auskunft da, ein Peer ist weiter: warten, bis nachgeladen ist.
+//   - Auskunft da, niemand ist weiter: bauen.
+//   - Keine Auskunft: Allein im Netz (keine Verbindung) nach 30 s bauen – ein
+//     einzelner Node muss arbeiten können. Sind Peers verbunden, die nur noch
+//     keine Auskunft geben (sie starten selbst gerade), bis zu 5 Minuten
+//     warten. Nach einem Astwechsel bis zu 30 Minuten: Dieser Node hat gerade
+//     erfahren, dass sein Stand nicht der gültige war.
+func produktionWarten(auskunft bool, peerHoehe, eigeneHoehe uint64, seitStart time.Duration, hatPeers, nachAstwechsel bool) (bool, string) {
+	if auskunft {
+		if peerHoehe > eigeneHoehe+1 {
+			return true, "Peer ist weiter – erst synchronisieren, dann bauen"
+		}
+		return false, ""
+	}
+	frist := 30 * time.Second
+	grund := "warte auf Auskunft der Peers"
+	switch {
+	case nachAstwechsel:
+		frist, grund = 30*time.Minute, "nach dem Astwechsel: warte auf den Stand der anderen Nodes"
+	case hatPeers:
+		frist, grund = 5*time.Minute, "Peers verbunden, aber noch ohne Auskunft zur Chain – warte"
+	}
+	return seitStart < frist, grund
+}
+
 // blockBroadcaster ist die minimale Schnittstelle, die der Produktions-Loop zum
 // Verteilen neuer Blöcke braucht (erfüllt von p2p.Node).
 type blockBroadcaster interface {
@@ -1108,6 +1156,13 @@ func runBlockProductionLoop(ctx context.Context, bc *chain.Blockchain, mp *chain
 		MaxPeerHeight(time.Duration) (uint64, bool)
 	})
 	lastWaitLog := time.Time{}
+	nachAstwechsel := false
+	if astwechselMerker != "" {
+		if _, err := os.Stat(astwechselMerker); err == nil {
+			nachAstwechsel = true
+			log.Info("PoA: Neustart nach einem Astwechsel – baue erst wieder, wenn der Stand der anderen Nodes bekannt und erreicht ist")
+		}
+	}
 
 	for {
 		select {
@@ -1124,16 +1179,30 @@ func runBlockProductionLoop(ctx context.Context, bc *chain.Blockchain, mp *chain
 			}
 			if peers != nil {
 				maxH, known := peers.MaxPeerHeight(10 * time.Minute)
-				if !known && time.Since(loopStart) < 30*time.Second {
-					continue // Start: bis zu 30 s auf Auskunft der Peers warten
+				// R983: Wie lange ohne Auskunft der Peers gewartet wird, hängt
+				// von der Lage ab (produktionWarten). Vorher waren es immer 30 s –
+				// zu kurz, wenn die anderen Nodes selbst gerade starten: Der Node
+				// baute dann allein auf seinem alten Stand weiter, verlor den
+				// Astvergleich, baute zurück, startete neu – und begann von vorn.
+				hatPeers := false
+				if pc, ok := bcaster.(interface{ PeerCount() int }); ok {
+					hatPeers = pc.PeerCount() > 0
 				}
-				if maxH > bc.Height()+1 {
+				warten, grund := produktionWarten(known, maxH, bc.Height(), time.Since(loopStart), hatPeers, nachAstwechsel)
+				if warten {
 					if time.Since(lastWaitLog) > time.Minute {
 						lastWaitLog = time.Now()
-						log.Info("PoA: Peer ist weiter – erst synchronisieren, dann bauen",
-							zap.Uint64("eigene_hoehe", bc.Height()), zap.Uint64("peer_hoehe", maxH))
+						log.Info("PoA: "+grund,
+							zap.Uint64("eigene_hoehe", bc.Height()), zap.Uint64("peer_hoehe", maxH), zap.Bool("peer_auskunft", known))
 					}
 					continue
+				}
+				if nachAstwechsel && known {
+					nachAstwechsel = false // wieder im Gleichlauf mit den anderen
+					if astwechselMerker != "" {
+						_ = os.Remove(astwechselMerker)
+					}
+					log.Info("PoA: nach dem Astwechsel wieder im Gleichlauf – baue weiter", zap.Uint64("hoehe", bc.Height()))
 				}
 			}
 			// Txs aus dem Mempool nehmen. AUCH OHNE Transaktionen wird ein Block

@@ -128,20 +128,23 @@ func diagProzText(l []diagProz) string {
 }
 
 type diagLauf struct {
-	Start     int64      `json:"start"`
-	Revision  string     `json:"revision"`
-	Neustart  bool       `json:"system_neustart"` // der Pi selbst war kurz davor gestartet
-	Unsauber  bool       `json:"vorher_unsauber"` // der Lauf davor endete ohne Abmeldung
-	LetzteT   int64      `json:"letzte_messung,omitempty"`
-	LetzteVor *diagProbe `json:"letzte_probe,omitempty"`
-	Absturz   string     `json:"absturz,omitempty"`   // R981: Absturzbericht des Laufs davor (Anfang)
-	StartSek  int        `json:"start_sek,omitempty"` // R980: so lange brauchte der Node, bis er Anfragen annahm
+	Start       int64       `json:"start"`
+	Revision    string      `json:"revision"`
+	Neustart    bool        `json:"system_neustart"` // der Pi selbst war kurz davor gestartet
+	Unsauber    bool        `json:"vorher_unsauber"` // der Lauf davor endete ohne Abmeldung
+	LetzteT     int64       `json:"letzte_messung,omitempty"`
+	LetzteVor   *diagProbe  `json:"letzte_probe,omitempty"`
+	Absturz     string      `json:"absturz,omitempty"`      // R981: Absturzbericht des Laufs davor (Anfang)
+	VorherGrund string      `json:"vorher_grund,omitempty"` // R983: geplantes Ende des Laufs davor
+	StartSek    int         `json:"start_sek,omitempty"`    // R980: so lange brauchte der Node, bis er Anfragen annahm
+	Phasen      []diagPhase `json:"phasen,omitempty"`       // R982: was beim Start wie lange dauerte
 }
 
 type diagDatei struct {
 	Laeuft bool        `json:"laeuft"`
 	Laeufe []diagLauf  `json:"laeufe"`
 	Proben []diagProbe `json:"proben"`
+	Ende   string      `json:"ende,omitempty"` // R983: Grund eines geplanten Endes (z. B. Astwechsel)
 }
 
 var (
@@ -245,6 +248,9 @@ func (s *Server) diagnoseStarten() {
 				lauf.Neustart = sek > 0 && sek-anlauf < 180 // der Pi lief beim Prozessbeginn erst seit kurzem
 			}
 		}
+		lauf.VorherGrund = d.Ende
+		DiagnosePhase("bis zur ersten Anfrage")
+		lauf.Phasen = diagPhasenLesen()
 		if d.Laeuft && diagAbsturzVorher != "" {
 			lauf.Absturz = truncate(diagAbsturzVorher, 3000)
 		}
@@ -273,6 +279,7 @@ func (s *Server) diagnoseStarten() {
 				// R980: jede Messung auf die Platte – beim 71er lagen zwischen
 				// letzter Messung und Ausfall mehrere Minuten.
 				s.diagSichern(true)
+				s.diagSpeicherAbbild(p) // R982
 				if n++; p.GesamtMB > 0 && p.SpeicherMB >= 0 && p.SpeicherMB*100 < p.GesamtMB*12 && n%4 == 1 && s.log != nil {
 					s.log.Warn("Arbeitsspeicher knapp", zap.Int("frei_mb", p.SpeicherMB), zap.Int("gesamt_mb", p.GesamtMB),
 						zap.Float64("last", p.Last), zap.String("groesste", diagProzText(p.Prozesse)))
@@ -306,6 +313,36 @@ func (s *Server) diagSichern(laeuft bool) {
 	tmp := s.diagPfad() + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {
 		_ = os.Rename(tmp, s.diagPfad())
+	}
+}
+
+// DiagnoseGeplantesEnde: Der Node beendet sich gleich absichtlich (Astwechsel,
+// Wiederherstellung). Vermerkt das, damit der nächste Start es nicht als
+// Absturz zählt, sondern den Grund nennt (R983).
+func DiagnoseGeplantesEnde(dataDir, grund string) {
+	if dataDir == "" {
+		return
+	}
+	diagMu.Lock()
+	diagBeendet = true
+	d := diagDatei{Laeuft: false, Laeufe: diagLaeufe, Proben: diagProben, Ende: grund}
+	if len(d.Proben) > diagProbenDatei {
+		d.Proben = d.Proben[len(d.Proben)-diagProbenDatei:]
+	}
+	diagMu.Unlock()
+	pfad := filepath.Join(dataDir, "diagnose.json")
+	if len(d.Laeufe) == 0 { // Messung lief noch nicht: vorhandene Datei fortschreiben
+		if b, err := os.ReadFile(pfad); err == nil {
+			var alt diagDatei
+			if json.Unmarshal(b, &alt) == nil {
+				d.Laeufe, d.Proben = alt.Laeufe, alt.Proben
+			}
+		}
+	}
+	if b, err := json.Marshal(d); err == nil {
+		if os.WriteFile(pfad+".tmp", b, 0o600) == nil {
+			_ = os.Rename(pfad+".tmp", pfad)
+		}
 	}
 }
 
@@ -611,6 +648,17 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 		}
 		rot("Der vorige Lauf endete unsauber. %s%s", grund, zusatz)
 	}
+	astwechsel := 0
+	for _, l := range laeufe {
+		if l.Start >= seit && strings.HasPrefix(l.VorherGrund, "Astwechsel") {
+			astwechsel++
+		}
+	}
+	if astwechsel >= 2 {
+		rot("%d Neustarts in 24 Stunden wegen eines Astwechsels der Chain: Dieser Node hat mehrfach allein weitergebaut und musste sich danach dem Stand der anderen anschließen. Das passiert, wenn er die anderen Nodes nicht erreicht.", astwechsel)
+	} else if n := len(laeufe); n > 0 && laeufe[n-1].VorherGrund != "" {
+		gelb("Der vorige Lauf wurde geplant beendet: %s", truncate(laeufe[n-1].VorherGrund, 240))
+	}
 	if unsauber >= 2 {
 		rot("%d unsaubere Enden in den letzten 24 Stunden (bei %d Starts).", unsauber, neustarts)
 	} else if neustarts >= 4 {
@@ -658,7 +706,17 @@ func diagBewerten(p diagProbe, proben []diagProbe, laeufe []diagLauf, z diagZugr
 		gelb("Kein Auslagerungsspeicher eingerichtet (%d MB Arbeitsspeicher). Läuft der Speicher voll, friert der Pi ein, statt nur langsamer zu werden.", p.GesamtMB)
 	}
 	if n := len(laeufe); n > 0 && laeufe[n-1].StartSek > 90 {
-		gelb("Der Start dauerte %d Sekunden – so lange nahm der Node keine Anfragen an (502).", laeufe[n-1].StartSek)
+		laengste := diagPhase{}
+		for _, ph := range laeufe[n-1].Phasen {
+			if ph.Sek > laengste.Sek {
+				laengste = ph
+			}
+		}
+		wo := ""
+		if laengste.Sek >= 5 {
+			wo = fmt.Sprintf(" Am längsten dauerte „%s“ (%.0f s).", laengste.Name, laengste.Sek)
+		}
+		gelb("Der Start dauerte %d Sekunden – so lange nahm der Node keine Anfragen an (502).%s", laeufe[n-1].StartSek, wo)
 	}
 	if p.SwapMB > 200 {
 		gelb("%d MB ausgelagert (Swap) – der Pi wird dadurch sehr langsam.", p.SwapMB)
@@ -758,6 +816,7 @@ func (s *Server) adminDiagnose(c *gin.Context) {
 		"platte":          platte,
 		"strom":           gin.H{"bekannt": uBekannt, "unterspannung": uJetzt, "unterspannung_war": uWar, "gedrosselt": gedrosselt},
 		"go_marke_mb":     diagGoGrenzeMB,
+		"heap":            diagHeapTop(12),
 		"zugriffe":        z,
 		"hinweise":        diagBewerten(p, proben, laeufe, z, platte, uJetzt, uWar, gedrosselt, logZahl),
 		"node_log":        logs,

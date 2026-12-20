@@ -2169,6 +2169,9 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     <div id="dg-kacheln" class="dg-kacheln"></div>
     <h4 class="dg-h">Größte Speicherverbraucher</h4>
     <div id="dg-prozesse" class="dg-tab"></div>
+    <h4 class="dg-h">Wofür der Node seinen Speicher braucht</h4>
+    <p class="set-hint" style="margin:0 0 6px">Stichprobe der Laufzeit, nach der Stelle im Programm, die den Speicher belegt hat (mit Aufrufern). Erfasst nur, was gerade belegt ist.</p>
+    <div id="dg-heap" class="dg-tab"></div>
     <h4 class="dg-h">Verlauf</h4>
     <div id="dg-verlauf" class="dg-verlauf"></div>
     <h4 class="dg-h">Starts</h4>
@@ -2256,6 +2259,8 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       kachel(!st.bekannt ? '–' : (st.unterspannung ? 'zu niedrig' : (st.unterspannung_war ? 'war zu niedrig' : 'in Ordnung')), 'Stromversorgung', st.unterspannung || st.unterspannung_war ? 'rot' : '');
     $('dg-prozesse').innerHTML = tabelle(['Programm', '#Speicher', '#Prozess-Nr.'], (j.prozesse || []).map(function(x){
       return '<tr><td>' + esc(x.name) + '</td><td class="z">' + x.mb + ' MB</td><td class="z">' + x.pid + '</td></tr>'; }));
+    $('dg-heap').innerHTML = tabelle(['Stelle im Programm', '#Speicher', '#Stück'], (d.heap || []).map(function(x){
+      return '<tr><td style="word-break:break-all">' + esc(x.stelle) + '</td><td class="z">' + String(x.mb).replace('.', ',') + ' MB</td><td class="z">' + x.stueck + '</td></tr>'; }));
     var p = d.proben || [];
     function reihe(f){ return p.map(function(x){ return x[f]; }); }
     $('dg-verlauf').innerHTML = p.length < 2 ? '<span class="set-hint">Noch zu wenige Messwerte – die Reihe beginnt mit dem Start des Nodes.</span>' :
@@ -2267,8 +2272,9 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     var l = (d.laeufe || []).slice(-12).reverse();
     $('dg-starts').innerHTML = tabelle(['Start', 'Stand', '#Anlauf', 'Ende des Laufs davor', 'letzte Messung davor'], l.map(function(x){
       var v = x.letzte_probe;
-      return '<tr><td>' + uhr(x.start) + '</td><td>' + esc(x.revision || '') + '</td><td class="z">' + (x.start_sek ? x.start_sek + ' s' : '') + '</td><td class="' + (x.vorher_unsauber ? 'schlecht' : '') + '">' +
-        (x.vorher_unsauber ? (x.system_neustart ? 'unsauber – der Pi ist neu gestartet' : 'unsauber – Node-Prozess beendet') : (x.system_neustart ? 'sauber, Pi neu gestartet' : 'sauber')) + '</td><td>' +
+      return '<tr><td>' + uhr(x.start) + '</td><td>' + esc(x.revision || '') + '</td><td class="z">' + (x.start_sek ? x.start_sek + ' s' : '') +
+        (x.phasen && x.phasen.length ? '<details><summary>Abschnitte</summary><div style="text-align:left;white-space:nowrap">' + x.phasen.map(function(q){ return esc(q.name) + ': ' + String(q.sek).replace('.', ',') + ' s'; }).join('<br>') + '</div></details>' : '') + '</td><td class="' + (x.vorher_unsauber ? 'schlecht' : (x.vorher_grund ? 'warn' : '')) + '">' +
+        (x.vorher_unsauber ? (x.system_neustart ? 'unsauber – der Pi ist neu gestartet' : 'unsauber – Node-Prozess beendet') : (x.vorher_grund ? 'geplant: ' + esc(x.vorher_grund) : (x.system_neustart ? 'sauber, Pi neu gestartet' : 'sauber'))) + '</td><td>' +
         (v ? uhr(v.t) + ': ' + v.speicher_mb + ' MB frei, Node ' + v.node_mb + ' MB, Last ' + (v.last || 0).toFixed(1).replace('.', ',') + ', ' + (v.temp_c || 0).toFixed(0) + ' °C' +
           (v.bremse_mb ? ' · Dienst ' + v.dienst_mb + ' von ' + v.bremse_mb + ' MB, gebremst ' + v.gebremst : '') +
           (v.prozesse && v.prozesse.length ? '<br><span class="set-hint">' + esc(v.prozesse.slice(0, 4).map(function(q){ return q.name + ' ' + q.mb + ' MB'; }).join(', ')) + '</span>' : '') : '') +

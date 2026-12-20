@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -111,6 +112,46 @@ func TestDiagnoseR979(t *testing.T) {
 	}
 	if !diagEigenesNetz("192.168.1.5") || diagEigenesNetz("1.2.3.4") {
 		t.Fatal("eigenes Netz falsch erkannt")
+	}
+	// R983: geplantes Ende (Astwechsel) ist kein Absturz
+	gd := t.TempDir()
+	diagMu.Lock()
+	diagLaeufe, diagProben, diagBeendet = []diagLauf{{Start: 5}}, []diagProbe{{T: 9}}, false
+	diagMu.Unlock()
+	DiagnoseGeplantesEnde(gd, "Astwechsel der Chain: Runde 0 vor Runde 2")
+	var gdat diagDatei
+	gb, _ := os.ReadFile(filepath.Join(gd, "diagnose.json"))
+	_ = json.Unmarshal(gb, &gdat)
+	if gdat.Laeuft || gdat.Ende != "Astwechsel der Chain: Runde 0 vor Runde 2" || len(gdat.Laeufe) != 1 {
+		t.Fatalf("geplantes Ende: %+v", gdat)
+	}
+	ha := diagBewerten(gut, nil, []diagLauf{{Start: time.Now().Unix() - 900, VorherGrund: "Astwechsel der Chain: a"}, {Start: time.Now().Unix(), VorherGrund: "Astwechsel der Chain: b"}}, diagZugriffe{}, nil, false, false, false, 0)
+	if ha[0].Stufe != "rot" || !strings.Contains(ha[0].Text, "2 Neustarts in 24 Stunden wegen eines Astwechsels") {
+		t.Fatalf("Astwechsel nicht gemeldet: %+v", ha)
+	}
+	// R982: Speicherstichprobe und Zeitmarken des Starts
+	halte := make([][]byte, 0, 64)
+	for i := 0; i < 64; i++ {
+		halte = append(halte, make([]byte, 1<<20))
+	}
+	runtime.GC()
+	runtime.GC()
+	oben := diagHeapTop(5)
+	if len(oben) == 0 || oben[0].MB < 20 || !strings.Contains(oben[0].Stelle, "TestDiagnoseR979") {
+		t.Fatalf("Speicherstichprobe: %+v", oben)
+	}
+	runtime.KeepAlive(halte)
+	diagPhasenMu.Lock()
+	diagPhasen, diagPhaseZuvor = nil, time.Now().Add(-3*time.Second)
+	diagPhasenMu.Unlock()
+	DiagnosePhase("Datenbank")
+	DiagnosePhase("Chain laden")
+	if ph := diagPhasenLesen(); len(ph) != 2 || ph[0].Name != "Datenbank" || ph[0].Sek < 2.9 || ph[0].Sek > 4 || ph[1].Sek > 0.5 {
+		t.Fatalf("Zeitmarken %+v", ph)
+	}
+	lang := diagBewerten(gut, nil, []diagLauf{{Start: time.Now().Unix(), StartSek: 130, Phasen: []diagPhase{{"Datenbank", 4}, {"Chain laden", 96.4}}}}, diagZugriffe{}, nil, false, false, false, 0)
+	if !strings.Contains(lang[0].Text, "Am längsten dauerte „Chain laden“ (96 s)") {
+		t.Fatalf("längster Abschnitt nicht genannt: %s", lang[0].Text)
 	}
 	// R981: Speichergrenze des Dienstes, Absturzbericht
 	if z := speicherZielMB(407, 678, 904); z != 325 {

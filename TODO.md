@@ -33,6 +33,16 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R983:** URSACHE der Neustart-Schleife am 71er (Journal vom 20.12.: `Main process exited, status=3` um 04:22, 04:36, 04:43): Exit 3 ist der **Astwechsel der Chain** (main.go, SetForkLoseHandler). Ablauf: Node baut zurück und startet neu → die anderen Nodes geben noch keine Auskunft („protocols not supported: /fundus/chainsync“, weil sie selbst starten) → nach 30 s baut der Validator allein auf seinem alten Stand weiter → verliert den Astvergleich erneut → Rückbau, Neustart …
+  - `produktionWarten`: ohne Auskunft 30 s nur, wenn gar kein Peer verbunden ist; mit verbundenen Peers 5 min; nach einem Astwechsel 30 min (Merker `<DataDir>/astwechsel.pending`, wird entfernt, sobald der Stand der anderen erreicht ist).
+  - Diagnose: geplantes Ende (`DiagnoseGeplantesEnde`) mit Grund statt „unsauber“; Hinweis bei mehreren Astwechseln in 24 h.
+  - Offen: Astwechsel ohne Prozess-Neustart; warum die Pis sich untereinander zeitweise nicht erreichen (connection reset beim Aufbau); Verlauf nach R983 beobachten.
+- [x] **R982:** Startverhalten und Fehlersuche:
+  - Zeitmarken des Starts (`api.DiagnosePhase`, 10 Abschnitte in main.go) – in der Diagnose unter „Starts → Abschnitte“; Hinweis nennt den längsten.
+  - „Wofür der Node seinen Speicher braucht“: Stichprobe der Laufzeit nach Stelle im Programm (`diagHeapTop`); wird es eng, einmal je Lauf ein Abbild unter `<DataDir>/diagnose/speicher-*.pprof` + `.txt`.
+  - Gefundener Programmfehler: `shop.PriceFeed.SOLEUR` griff ohne früheren Kurs auf einen leeren Zeiger zu, sobald keine Kursquelle erreichbar war → jede Kursanfrage endete mit 500 und Stapelabzug im Protokoll. Behoben; dazu eine Minute Pause nach einem Fehlschlag aller Quellen (vorher drei Abrufe + drei Warnungen je Anfrage) und der Feed wird gesichert angelegt.
+  - Geprüft ohne Befund: `go vet` über alles; Wettlauf-Prüfung (`-race`) für chain, storage, messenger, websuche, filestore und einen Großteil der API-Tests (einziger Treffer liegt im Testaufbau, nicht im Programm).
+  - Offen: Ursache der Abbrüche kurz nach dem Start am 71er (Absturzbericht ab R981 abwarten bzw. Journal auswerten); Anlaufzeit ~130 s nach den Zeitmarken verkürzen.
 - [x] **R981:** Stabilität 71er (904 MB RAM): Der Dienst hat `MemoryHigh=45%` (≈ 407 MB) und `MemoryMax=75%` (≈ 678 MB); der Node lag vor den Ausfällen bei 386–392 MB. 
   - `SpeicherGrenzeSetzen` (diagnose_grenze.go, Aufruf in main.go): setzt die Go-Speichermarke auf 80 % der Bremse (bzw. 60 % der Grenze, 40 % des RAM bei kleinen Rechnern ohne Dienstgrenze), außer GOMEMLIMIT ist vorgegeben.
   - Absturzbericht: `debug.SetCrashOutput` → `<DataDir>/absturz.log`; nach dem Neustart in der Diagnose (Starts). Kein Bericht nach unsauberem Ende = vom System beendet.

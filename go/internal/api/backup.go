@@ -431,6 +431,7 @@ func (s *Server) backupRestore(c *gin.Context) {
 		if s.log != nil {
 			s.log.Warn("Wiederherstellung bereitgelegt – Neustart zum Einspielen")
 		}
+		DiagnoseGeplantesEnde(s.cfg.DataDir, "Wiederherstellung einer Sicherung") // R983
 		os.Exit(3)
 	}()
 }

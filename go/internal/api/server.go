@@ -552,7 +552,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R981"
+const NodeRevision = "R983"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).
@@ -1661,13 +1661,18 @@ func (s *Server) applyListingUpdate(existing *storage.Record, body map[string]an
 // nicht, die Börse bekam eine 404 und zeigte keinen Kurs – ohne Protokolleintrag,
 // weil der Node nie gefragt wurde. Der Kurs ist reine Information und für die
 // Börse (FND⇄SOL) auch ohne Shop nötig.
+var preisFeedMu sync.Mutex
+
 func (s *Server) registerPriceRoute() {
 	s.router.GET("/api/v1/shop/price", func(c *gin.Context) {
 		// Feed erst bei Bedarf anlegen: Wird der Shop später über WithShop()
 		// eingerichtet, gilt dessen Feed samt Einstellungen.
+		// R982: gesichert – zwei gleichzeitige erste Anfragen legten zwei Feeds an.
+		preisFeedMu.Lock()
 		if s.shopFeed == nil {
 			s.shopFeed = shop.NewPriceFeed(shop.PriceFeedConfig{}, s.log)
 		}
+		preisFeedMu.Unlock()
 		s.shopGetPrice(c)
 	})
 }

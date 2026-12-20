@@ -73,6 +73,10 @@ type PriceFeed struct {
 
 	mu    sync.RWMutex
 	cache *PricePoint
+	// R982: Nach einem Fehlschlag aller Quellen eine Minute lang nicht erneut
+	// fragen. Sonst löst jede Anfrage der Börse drei Abrufe ins Internet und
+	// drei Warnungen aus – bei gestörter Verbindung im Sekundentakt.
+	pauseBis time.Time
 }
 
 // NewPriceFeed erstellt einen PriceFeed.
@@ -118,6 +122,17 @@ func (f *PriceFeed) SOLEUR(ctx context.Context) (float64, string, error) {
 		return cached.SOLEUR, cached.Source + " (cached)", nil
 	}
 
+	f.mu.RLock()
+	pause := time.Now().Before(f.pauseBis)
+	f.mu.RUnlock()
+	if pause {
+		if cached != nil && cached.SOLEUR > 0 {
+			alter := time.Since(cached.FetchedAt).Round(time.Minute)
+			return cached.SOLEUR, cached.Source + " (veraltet, " + alter.String() + ")", nil
+		}
+		return 0, "", fmt.Errorf("keine Kursquelle erreichbar (CoinGecko, Binance, Kraken)")
+	}
+
 	// Frischer Abruf – Quellen nacheinander probieren
 	sources := []struct {
 		name string
@@ -154,11 +169,18 @@ func (f *PriceFeed) SOLEUR(ctx context.Context) (float64, string, error) {
 		return point.SOLEUR, src.name, nil
 	}
 
+	f.mu.Lock()
+	f.pauseBis = time.Now().Add(time.Minute)
+	f.mu.Unlock()
+
 	// R616: Letzten bekannten Kurs verwenden, statt gar keinen zu liefern.
 	// Fällt das Internet kurz aus oder bremst eine Quelle (CoinGecko begrenzt
 	// kostenlose Abfragen hart), blieb die Anzeige in der Börse bisher einfach
 	// leer. Ein veralteter Kurs mit Hinweis ist dort deutlich nützlicher.
-	if cached.SOLEUR > 0 {
+	// R982: Ohne bisherigen Kurs ist cached nil – der Zugriff ließ die Anfrage
+	// abstürzen (500 samt Stapelabzug im Protokoll), sobald keine Kursquelle
+	// erreichbar war, etwa kurz nach dem Start.
+	if cached != nil && cached.SOLEUR > 0 {
 		alter := time.Since(cached.FetchedAt).Round(time.Minute)
 		f.log.Warn("Kursquellen nicht erreichbar – letzter bekannter Kurs",
 			zap.Float64("sol_eur", cached.SOLEUR), zap.Duration("alter", alter))
