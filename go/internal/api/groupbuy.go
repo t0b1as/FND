@@ -159,7 +159,7 @@ func (s *Server) gbSave(rec *storage.Record, g *groupBuy) {
 	rec.Data = toMap(g)
 	rec.UpdatedAt = time.Now()
 	if s.node != nil {
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -311,7 +311,7 @@ func (s *Server) gbCreate(c *gin.Context) {
 	}
 	if s.node != nil {
 		rec.OwnerID = s.nodeID()
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}

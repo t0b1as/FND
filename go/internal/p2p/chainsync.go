@@ -51,6 +51,7 @@ type ChainBridge interface {
 	// R989: Block eines anderen Nodes prüfen, bevor er über den Ast entscheidet.
 	PruefeKonkurrenzblock(data []byte, vorfahr uint64) error
 	RueckbauErlaubt(vorfahr uint64) error
+	VollAb() uint64 // R990
 	// LearnValidators übernimmt von einem Peer empfangene Validator-Adressen als
 	// zusätzliche Quelle für die eigene Set-Ableitung.
 	LearnValidators(hexAddrs []string)
@@ -58,10 +59,11 @@ type ChainBridge interface {
 
 // chainSyncRequest ist die Anfrage an einen Peer.
 type chainSyncRequest struct {
-	Kind    string `json:"kind"`              // "head" | "block" | "push"
+	Kind    string `json:"kind"`              // "head" | "block" | "blocks" | "push"
 	Genesis string `json:"genesis,omitempty"` // hex des Genesis-Hash (Vergleich)
 	Height  uint64 `json:"height,omitempty"`  // bei kind=block: gewünschte Höhe
 	Block   []byte `json:"block,omitempty"`   // bei kind=push: der zu importierende Block (JSON)
+	Count   int    `json:"count,omitempty"`   // bei kind=blocks: so viele ab Height (R990)
 }
 
 // chainSyncResponse ist die Antwort eines Peers.
@@ -69,6 +71,8 @@ type chainSyncResponse struct {
 	Genesis    string          `json:"genesis"`              // hex des Genesis-Hash des Peers
 	Height     uint64          `json:"height"`               // aktuelle Head-Höhe des Peers
 	Block      json.RawMessage `json:"block,omitempty"`      // bei kind=block: Wire-Block
+	Blocks     []json.RawMessage `json:"blocks,omitempty"`   // bei kind=blocks (R990)
+	VollAb     uint64          `json:"voll_ab,omitempty"`    // ab hier mit allen Unterschriften (R990; 0/1 = alle)
 	Validators []string        `json:"validators,omitempty"` // aktives Validator-Set des Peers (hex-Adressen)
 	Error      string          `json:"error,omitempty"`
 }
@@ -149,7 +153,21 @@ func (n *Node) handleChainSyncRequest(data []byte) []byte {
 		out, _ := json.Marshal(resp)
 		return out
 	}
-	if req.Kind == "block" {
+	resp.VollAb = c.VollAb()
+	if req.Kind == "blocks" {
+		// R990: mehrere Blöcke in einer Antwort, begrenzt nach Zahl und Umfang.
+		groesse := 0
+		for h := req.Height; h > 0 && h <= resp.Height && len(resp.Blocks) < min(req.Count, paketBloecke); h++ {
+			b, err := c.ExportBlockJSON(h)
+			if err != nil {
+				break
+			}
+			resp.Blocks = append(resp.Blocks, b)
+			if groesse += len(b); groesse > paketBytes {
+				break
+			}
+		}
+	} else if req.Kind == "block" {
 		blockJSON, err := c.ExportBlockJSON(req.Height)
 		if err != nil {
 			resp.Error = err.Error()
@@ -228,29 +246,51 @@ func (n *Node) SyncChainFromPeer(peerID string) {
 		c.LearnValidators(head.Validators)
 	}
 	// 3. Fehlende Blöcke der Reihe nach ziehen.
+	if c.Height() >= head.Height {
+		return
+	}
+	// R990: Nur EIN Nachladen zugleich. Vorher lief es für jeden Peer parallel –
+	// dieselben Blöcke kamen mehrfach über die Leitung.
+	if !n.nachladen.TryLock() {
+		return
+	}
+	defer n.nachladen.Unlock()
+	if ab := head.VollAb; ab > 1 && c.Height()+1 < ab {
+		// Dieser Peer hat die alten Blöcke nur noch ohne ML-DSA-Unterschrift;
+		// annehmen könnten wir sie nicht. Ein Node mit vollem Bestand liefert sie.
+		n.log.Info("Chain-Sync: Peer hält alte Blöcke nur schlank – warte auf einen Node mit vollem Bestand",
+			zap.String("peer", shortPeer(peerID)), zap.Uint64("voll_ab", ab))
+		return
+	}
 	imported := 0
-	for h := c.Height() + 1; h <= head.Height; h++ {
-		blkReq, _ := json.Marshal(chainSyncRequest{Kind: "block", Height: h})
-		braw, err := n.SendAndReceive(ctx, peerID, ChainSyncProtocol, blkReq)
+	for h := c.Height() + 1; h <= head.Height; {
+		bloecke, err := n.blockPaket(ctx, peerID, h, head.Height)
 		if err != nil {
 			n.log.Warn("Chain-Sync: Block-Abruf fehlgeschlagen", zap.Uint64("height", h), zap.Error(err))
 			break
 		}
-		var bresp chainSyncResponse
-		if err := json.Unmarshal(braw, &bresp); err != nil || bresp.Error != "" || len(bresp.Block) == 0 {
+		if len(bloecke) == 0 {
 			break
 		}
-		if err := c.ImportBlockJSON(bresp.Block); err != nil {
-			n.log.Warn("Chain-Sync: Block abgelehnt", zap.Uint64("height", h), zap.Error(err))
-			// Peer liegt auf einer anderen Abzweigung: seine Höhe darf die eigene
-			// Blockproduktion nicht blockieren.
-			notePeerHead(peerID, head.Height, true)
-			if strings.Contains(err.Error(), "prev_hash") {
-				go n.resolveFork(peerID, c, head.Height)
+		abgelehnt := false
+		for _, b := range bloecke {
+			if err := c.ImportBlockJSON(b); err != nil {
+				n.log.Warn("Chain-Sync: Block abgelehnt", zap.Uint64("height", h), zap.Error(err))
+				// Peer liegt auf einer anderen Abzweigung: seine Höhe darf die eigene
+				// Blockproduktion nicht blockieren.
+				notePeerHead(peerID, head.Height, true)
+				if strings.Contains(err.Error(), "prev_hash") {
+					go n.resolveFork(peerID, c, head.Height)
+				}
+				abgelehnt = true
+				break
 			}
+			h++
+			imported++
+		}
+		if abgelehnt {
 			break
 		}
-		imported++
 	}
 	if imported > 0 {
 		n.log.Info("Chain-Sync abgeschlossen",
@@ -645,4 +685,43 @@ func (n *Node) PeerSyncReport(ctx context.Context) (uint64, []PeerSyncInfo) {
 	}
 	wg.Wait()
 	return ourH, out
+}
+
+// ── Blöcke im Paket (R990) ──────────────────────────────────────────────────
+
+const (
+	paketBloecke = 200
+	paketBytes   = 4 << 20
+)
+
+// blockPaket holt Blöcke ab Höhe h. Nodes vor R990 kennen "blocks" nicht und
+// antworten ohne Blöcke – dann wird einzeln gefragt.
+func (n *Node) blockPaket(ctx context.Context, peerID string, h, bis uint64) ([]json.RawMessage, error) {
+	frage := func(q chainSyncRequest) (chainSyncResponse, error) {
+		var r chainSyncResponse
+		roh, _ := json.Marshal(q)
+		antwort, err := n.SendAndReceive(ctx, peerID, ChainSyncProtocol, roh)
+		if err != nil {
+			return r, err
+		}
+		if err := json.Unmarshal(antwort, &r); err != nil {
+			return r, err
+		}
+		if r.Error != "" {
+			return r, fmt.Errorf("%s", r.Error)
+		}
+		return r, nil
+	}
+	if bis > h {
+		if r, err := frage(chainSyncRequest{Kind: "blocks", Height: h, Count: int(min(bis-h+1, paketBloecke))}); err != nil {
+			return nil, err
+		} else if len(r.Blocks) > 0 {
+			return r.Blocks, nil
+		}
+	}
+	r, err := frage(chainSyncRequest{Kind: "block", Height: h})
+	if err != nil || len(r.Block) == 0 {
+		return nil, err
+	}
+	return []json.RawMessage{r.Block}, nil
 }

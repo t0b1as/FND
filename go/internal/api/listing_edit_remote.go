@@ -160,7 +160,7 @@ func (s *Server) registerListingEditProtocol() {
 				ID: rec.ID, Type: storage.RecordListing, OwnerID: rec.OwnerID,
 				CreatedAt: rec.CreatedAt, UpdatedAt: now, DeletedAt: &now, Data: rec.Data,
 			}
-			if sig, e := s.node.SignData(tomb.SigningBytes()); e == nil {
+			if sig, e := s.node.SignData(tomb.ZumUnterschreiben()); e == nil {
 				tomb.Signature = sig
 			}
 			_ = s.store.PutSynced(tomb)
@@ -185,7 +185,7 @@ func (s *Server) registerListingEditProtocol() {
 		stripCreatorFields(body)
 		s.applyListingUpdate(rec, body)
 		rec.UpdatedAt = time.Now()
-		if sig, e := s.node.SignData(rec.SigningBytes()); e == nil {
+		if sig, e := s.node.SignData(rec.ZumUnterschreiben()); e == nil {
 			rec.Signature = sig
 		}
 		s.queueThumbs(listingImageHashes(rec.Data)) // R631

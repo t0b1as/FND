@@ -75,6 +75,8 @@ const (
 
 // Node ist der Kern des P2P-Netzwerks.
 type Node struct {
+	abgleichMu sync.Mutex // R991: ein Bestandsabgleich zugleich
+	nachladen sync.Mutex // R990: höchstens ein Chain-Nachladen zugleich
 	host   host.Host
 	dht    *dht.IpfsDHT
 	pubsub *pubsub.PubSub
@@ -784,54 +786,11 @@ func (n *Node) trackPeer(id peer.ID) {
 
 // syncFromPeer fragt den oeffentlichen Record-Bestand eines Peers ab und
 // speichert alles Neue lokal. Wird bei jedem neu verbundenen Peer ausgeloest.
-func (n *Node) syncFromPeer(id peer.ID) {
-	// Kurz warten bis die Verbindung/Protokolle ausgehandelt sind
-	time.Sleep(2 * time.Second)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	resp, err := n.SendAndReceive(ctx, id.String(), SyncProtocol, []byte("SYNC"))
-	if err != nil {
-		n.log.Debug("Peer-Sync Anfrage fehlgeschlagen",
-			zap.String("peer", id.String()), zap.Error(err))
-		return
-	}
-	var records []*storage.Record
-	if err := json.Unmarshal(resp, &records); err != nil {
-		n.log.Warn("Peer-Sync: ungueltige Antwort", zap.Error(err))
-		return
-	}
-	imported := 0
-	for _, r := range records {
-		if r == nil {
-			continue
-		}
-		if err := n.store.PutSynced(r); err == nil {
-			imported++
-		}
-	}
-	n.log.Info("Peer-Sync abgeschlossen",
-		zap.String("peer", id.String()),
-		zap.Int("received", len(records)),
-		zap.Int("imported", imported))
-}
-
 // registerSyncResponder beantwortet Sync-Anfragen anderer Peers mit dem
 // eigenen oeffentlichen Bestand.
 func (n *Node) registerSyncResponder() {
 	n.RegisterProtocol(SyncProtocol, func(peerID string, data []byte) []byte {
-		records, err := n.store.ListAllPublic()
-		if err != nil {
-			n.log.Warn("Peer-Sync: ListAllPublic fehlgeschlagen", zap.Error(err))
-			return []byte("[]")
-		}
-		out, err := json.Marshal(records)
-		if err != nil {
-			return []byte("[]")
-		}
-		n.log.Info("Peer-Sync: Bestand gesendet",
-			zap.String("to", peerID), zap.Int("records", len(records)))
-		return out
+		return n.abgleichBeantworten(peerID, data)
 	})
 
 	// KeyDir-Request: ein Peer fragt nach dem PubKey-Eintrag für eine Adresse.
@@ -1621,4 +1580,31 @@ func kurzText(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// PeerImHeimnetz: Besteht eine direkte Verbindung zu diesem Peer über das eigene
+// Netz (private Adresse, kein Relay)? Die Adresse stammt aus der Verbindung,
+// nicht aus einer Angabe des Peers. Der WLAN-Hotspot (Gäste) zählt nicht (R990).
+func (n *Node) PeerImHeimnetz(peerID string) bool {
+	pid, err := peer.Decode(peerID)
+	if err != nil {
+		return false
+	}
+	for _, c := range n.host.Network().ConnsToPeer(pid) {
+		if !isRelayedConn(c) && heimnetzAdresse(c.RemoteMultiaddr()) {
+			return true
+		}
+	}
+	return false
+}
+
+func heimnetzAdresse(m multiaddr.Multiaddr) bool {
+	ip, err := manet.ToIP(m)
+	if err != nil {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 10 && v4[1] == 42 && v4[2] == 0 {
+		return false
+	}
+	return ip.IsPrivate() || ip.IsLoopback()
 }

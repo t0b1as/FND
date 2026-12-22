@@ -140,6 +140,8 @@ type Store struct {
 	// (z.B. in Tests). signierte Records von Peers werden nur akzeptiert
 	// wenn die Signatur gueltig ist.
 	verifySig func(ownerID string, data, signature []byte) bool
+	signerID  string // R991: eigene Kennung und Unterschrift
+	signer    func([]byte) ([]byte, error)
 
 	// R955: Prüfer je Record-Typ. Verzeichniseinträge (Schlüssel, E-Mail,
 	// Newsletter) tragen ihre Unterschrift in den Daten – ohne Prüfung konnte
@@ -241,7 +243,11 @@ func New(dataDir string, log *zap.Logger) (*Store, error) {
 }
 
 // Put speichert einen Record (eigener oder Replikat).
-func (s *Store) Put(r *Record) error {
+func (s *Store) Put(r *Record) error { return s.ablegen(r, false) }
+
+// ablegen speichert einen Datensatz. datumBehalten: aus dem Netz – das
+// Änderungsdatum des Urhebers bleibt (R991, siehe fassung.go).
+func (s *Store) ablegen(r *Record, datumBehalten bool) error {
 	if r.ID == "" {
 		return fmt.Errorf("record has no ID")
 	}
@@ -250,7 +256,11 @@ func (s *Store) Put(r *Record) error {
 	if v := s.validator(r.Type); v != nil && r.DeletedAt == nil && !v(r, prev) {
 		return ErrAbgelehnt
 	}
-	r.UpdatedAt = time.Now()
+	// Ein mit unterschriebenes Datum gilt; sonst ist es der Zeitpunkt des
+	// Speicherns.
+	if stand, ok := r.unterschriebenerStand(); !datumBehalten && !(ok && stand.Equal(r.UpdatedAt)) {
+		r.UpdatedAt = time.Now()
+	}
 
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -446,7 +456,8 @@ func (s *Store) Delete(recordType RecordType, id string) error {
 	now := time.Now().UTC()
 	existing.DeletedAt = &now
 	existing.UpdatedAt = now
-	existing.Data      = nil // Nutzlast freigeben
+	existing.Data = nil // Nutzlast freigeben
+	s.unterschreiben(existing) // R991: sonst verwerfen andere Nodes die Löschmarke
 	return s.Put(existing)
 }
 
@@ -663,37 +674,18 @@ func (s *Store) HandleIncoming(topic string, fromPeerID string, data []byte) err
 		return nil
 	}
 
-	// SICHERHEIT: Ein eingehender Record darf einen bestehenden nur dann
-	// ueberschreiben/loeschen, wenn die OwnerID uebereinstimmt. Sonst koennte
-	// ein boeswilliger Peer fremde Angebote manipulieren oder loeschen, indem
-	// er Records mit fremder ID aber eigenem/gefaelschtem Inhalt sendet.
-	// (Vollstaendiger Schutz folgt mit krypto. Signaturen ueber Record.Signature.)
-	if existing, gerr := s.Get(r.Type, r.ID); gerr == nil && existing != nil {
-		// Adoption: ein unsignierter Altbestand darf von einem signierten
-		// Record (z.B. adoptiertem Tombstone) ueberschrieben werden.
-		legacyExisting := len(existing.Signature) == 0
-		if existing.OwnerID != "" && existing.OwnerID != r.OwnerID && !legacyExisting {
-			s.log.Warn("Eingehender Record mit abweichender OwnerID verworfen",
-				zap.String("peer", fromPeerID),
-				zap.String("id", r.ID),
-				zap.String("existing_owner", existing.OwnerID),
-				zap.String("incoming_owner", r.OwnerID),
-			)
-			return nil
-		}
-		// LOESCH-SCHUTZ: lokaler Tombstone wird nicht durch aelteren
-		// nicht-geloeschten Record wiederbelebt.
-		if existing.DeletedAt != nil && r.DeletedAt == nil &&
-			!r.UpdatedAt.After(existing.UpdatedAt) {
-			return nil
-		}
+	// R991: Es gilt die neuere, vom selben Besitzer unterschriebene Fassung.
+	// Vorher überschrieb hier JEDE Fassung die vorhandene, auch eine ältere.
+	existing, _ := s.Get(r.Type, r.ID)
+	if !netzFassungAnnehmen(&r, existing, time.Now()) {
+		return nil
 	}
 
 	// Tombstone empfangen → lokal als Tombstone SPEICHERN (nicht hart loeschen).
 	// Hart loeschen wuerde den Re-Sync wieder zulassen; ein gespeicherter
 	// Tombstone blockt die Wiederbelebung dauerhaft.
 	if r.DeletedAt != nil {
-		_ = s.Put(&r)
+		_ = s.ablegen(&r, true)
 		s.log.Debug("Tombstone applied from peer",
 			zap.String("peer", fromPeerID),
 			zap.String("id", r.ID),
@@ -701,7 +693,7 @@ func (s *Store) HandleIncoming(topic string, fromPeerID string, data []byte) err
 		return nil
 	}
 
-	if err := s.Put(&r); err != nil {
+	if err := s.ablegen(&r, true); err != nil {
 		return err
 	}
 
@@ -874,28 +866,14 @@ func (s *Store) PutSynced(r *Record) (err error) {
 				return nil
 			}
 		}
-		// SICHERHEIT: abweichende OwnerID -> nicht ueberschreiben.
-		// Ausnahme: existing ist ein UNSIGNIERTER Altbestand (Adoption erlaubt).
-		ownerMismatch := existing.OwnerID != "" && existing.OwnerID != r.OwnerID
-		legacyExisting := len(existing.Signature) == 0
-		if ownerMismatch && !legacyExisting {
-			return nil
-		}
-		// LOESCH-SCHUTZ: Ist der lokale Record bereits ein Tombstone, darf ein
-		// eingehender NICHT-geloeschter Record ihn nicht "wiederbeleben",
-		// solange der Tombstone nicht aelter ist. Verhindert dass geloeschte
-		// Angebote durch Re-Sync vom Peer zurueckkommen.
-		if existing.DeletedAt != nil && r.DeletedAt == nil {
-			if !r.UpdatedAt.After(existing.UpdatedAt) {
-				return nil
-			}
-		}
-		// Vorhanden: nur uebernehmen wenn der eingehende neuer ist
-		if !r.UpdatedAt.After(existing.UpdatedAt) {
-			return nil
-		}
 	}
-	return s.Put(r)
+	if err != nil {
+		existing = nil
+	}
+	if !netzFassungAnnehmen(r, existing, time.Now()) { // R991
+		return nil
+	}
+	return s.ablegen(r, true)
 }
 
 func (s *Store) Stats() map[string]any {
@@ -1021,3 +999,5 @@ func mergeKeyDirPeers(dst, src map[string]any) bool {
 	dst["peers"] = out
 	return len(out) != before
 }
+
+func (s *Store) ctx() context.Context { return context.Background() }

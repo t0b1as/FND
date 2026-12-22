@@ -267,7 +267,7 @@ func (s *Server) ratingCreate(c *gin.Context) {
 		Data:      data,
 	}
 	if s.node != nil {
-		if nsig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if nsig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = nsig
 		}
 	}

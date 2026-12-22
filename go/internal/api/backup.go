@@ -322,7 +322,7 @@ func (s *Server) publishBackupPointer(ctx context.Context, st backupState, name 
 		},
 	}
 	if s.node != nil {
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}

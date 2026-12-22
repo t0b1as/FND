@@ -291,6 +291,24 @@ func (s *Server) paypalAnfrage(p hotspotPayPal, pfad string, rumpf any) (map[str
 	return d, resp.StatusCode, nil
 }
 
+// paypalLesen fragt etwas ab (GET), ohne etwas zu ändern (R991).
+func (s *Server) paypalLesen(p hotspotPayPal, pfad string) (map[string]any, int, error) {
+	token, err := s.paypalToken(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	req, _ := http.NewRequest(http.MethodGet, paypalBasis(p.Modus)+pfad, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := paypalClient.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	var d map[string]any
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&d)
+	return d, resp.StatusCode, nil
+}
+
 func betragText(eur float64) string { return fmt.Sprintf("%.2f", math.Round(eur*100)/100) }
 
 // ── Anmeldeseite (eigener Webserver, nur über den Hotspot) ───────────────────

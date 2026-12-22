@@ -42,7 +42,9 @@ func TestErfundenerAstR989(t *testing.T) {
 	if err := a.host.Connect(ctx, peer.AddrInfo{ID: b.host.ID(), Addrs: b.host.Network().ListenAddresses()}); err != nil {
 		t.Fatal(err)
 	}
+	a.mu.Lock()
 	a.peers[b.host.ID()] = time.Now()
+	a.mu.Unlock()
 	if a.PeerCount() != 1 {
 		t.Fatal("verbundener Peer fehlt")
 	}
@@ -73,7 +75,9 @@ func TestErfundenerAstR989(t *testing.T) {
 			_ = bcB.ImportBlock(blk)
 		}
 	}
+	a.mu.Lock()
 	a.chain = bcA
+	a.mu.Unlock()
 
 	gewechselt := make(chan uint64, 1)
 	SetForkLoseHandler(func(_ string, vorfahr uint64) { gewechselt <- vorfahr })

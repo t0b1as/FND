@@ -23,7 +23,6 @@ package api
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -308,6 +307,8 @@ type mpVerkauf struct {
 	Email      string            `json:"email,omitempty"`
 	Modus      string            `json:"modus"`
 	Versendet  int64             `json:"versendet,omitempty"`
+	Ungeprueft bool              `json:"ungeprueft,omitempty"` // R990: von einem unbekannten Node gemeldet
+	Grund      string            `json:"grund,omitempty"`      // R991: warum nicht bestätigt
 }
 
 // POST /api/v1/marktplatz/paypal/abschluss {id}
@@ -385,22 +386,14 @@ func (s *Server) marktplatzPayPalAbschluss(c *gin.Context) {
 	}
 	email := aeroText(payer, "email_address")
 	for _, p := range o.Pos {
-		kennung := zahlung + "|" + p.ListingID
-		if p.Variante != "" { // R961: je Ausführung ein eigener Kaufvermerk
-			kennung += "|" + strings.ToLower(p.Variante)
-		}
-		sum := sha256.Sum256([]byte(kennung))
-		tx := "pp" + hex.EncodeToString(sum[:])[:40]
+		tx := paypalKaufKennung(zahlung, p.ListingID, p.Variante)
 		lieferung := "pickup"
 		if p.Versand {
 			lieferung = "shipping"
 		}
-		_ = s.store.Put(&storage.Record{
-			ID: "purchase-" + tx, Type: storage.RecordPurchase, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-			Data: map[string]any{"listing_id": p.ListingID, "quantity": p.Anzahl, "delivery": lieferung,
-				"shipping_fnd": p.VersandEUR, "zahlung": "paypal", "variant": p.Variante},
-		})
-		invalidatePurchaseIndex()
+		s.kaufVermerkSpeichern(tx, p.ListingID, p.Anzahl, map[string]any{ // R990: unterschrieben
+			"listing_id": p.ListingID, "quantity": p.Anzahl, "delivery": lieferung,
+			"shipping_fnd": p.VersandEUR, "zahlung": "paypal", "variant": p.Variante, "bestellung": req.ID})
 		s.settleListingStock(p.ListingID, p.Anzahl)
 		v := mpVerkauf{Zeit: time.Now().Unix(), Bestellung: req.ID, Zahlung: zahlung, ListingID: p.ListingID, Titel: p.Titel,
 			Anzahl: p.Anzahl, BetragEUR: betragText(p.EinzelEUR*float64(p.Anzahl) + p.VersandEUR), Versand: p.Versand, Email: email, Modus: pp.Modus}
@@ -434,7 +427,7 @@ func (s *Server) mpVerkaufMelden(listingID, tx string, n int, v mpVerkauf) {
 	if s.node == nil {
 		return
 	}
-	body, err := json.Marshal(listingSoldMsg{ListingID: listingID, Tx: tx, Quantity: n, PayPal: &v})
+	body, err := json.Marshal(listingSoldMsg{ListingID: listingID, Tx: tx, Quantity: n, PayPal: &v, Nachweis: s.verkaufNachweis(tx, listingID, n)})
 	if err != nil {
 		return
 	}
@@ -460,7 +453,7 @@ var mpVerkaufMu sync.Mutex
 func (s *Server) mpVerkaufVermerken(daten map[string]any, v mpVerkauf) {
 	mpVerkaufMu.Lock()
 	for _, alt := range s.mpVerkaeufe(0) {
-		if alt.Bestellung == v.Bestellung && alt.ListingID == v.ListingID {
+		if alt.Bestellung == v.Bestellung && alt.ListingID == v.ListingID && (!alt.Ungeprueft || v.Ungeprueft) {
 			mpVerkaufMu.Unlock()
 			return
 		}
@@ -487,7 +480,11 @@ func (s *Server) mpVerkaufVermerken(daten map[string]any, v mpVerkauf) {
 	if v.Modus != "live" {
 		text += " (Sandbox)"
 	}
-	s.meldungVerteilen(fid, "Verkauft: "+kiKuerzen(v.Titel, 60), text, "/settings#paypal", "mp-pp-"+v.Bestellung+"-"+v.ListingID)
+	titel := "Verkauft: "
+	if v.Ungeprueft { // R990
+		titel, text = "Bitte prüfen: ", text+" – gemeldet von einem unbekannten Node. Erst versenden, wenn das Geld in PayPal steht."
+	}
+	s.meldungVerteilen(fid, titel+kiKuerzen(v.Titel, 60), text, "/settings#paypal", "mp-pp-"+v.Bestellung+"-"+v.ListingID)
 }
 
 // mpVerkaeufe: die letzten n PayPal-Verkäufe eigener Angebote (n = 0: alle, älteste zuerst).
@@ -508,8 +505,17 @@ func (s *Server) mpVerkaeufe(n int) []mpVerkauf {
 	if b, err := os.ReadFile(s.hotspotDatei("marktplatz-paypal-versand.json")); err == nil {
 		_ = json.Unmarshal(b, &versand)
 	}
+	bestaetigt := map[string]bool{} // R991: löst den Hinweis „bitte prüfen“ ab
+	for _, v := range l {
+		if !v.Ungeprueft {
+			bestaetigt[v.Bestellung+"|"+v.ListingID] = true
+		}
+	}
 	out := []mpVerkauf{}
 	for i := len(l) - 1; i >= 0 && len(out) < n; i-- {
+		if l[i].Ungeprueft && bestaetigt[l[i].Bestellung+"|"+l[i].ListingID] {
+			continue
+		}
 		l[i].Versendet = versand[l[i].Bestellung+"|"+l[i].ListingID]
 		out = append(out, l[i])
 	}
@@ -657,7 +663,7 @@ func (s *Server) eigenesListingFeld(rec *storage.Record, feld string, wert any) 
 	aktuell.Data[feld] = wert
 	aktuell.UpdatedAt = time.Now()
 	if s.node != nil && len(aktuell.Signature) > 0 {
-		if sig, err := s.node.SignData(aktuell.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(aktuell.ZumUnterschreiben()); err == nil {
 			aktuell.Signature = sig
 		}
 	}

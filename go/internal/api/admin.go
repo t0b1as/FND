@@ -411,7 +411,7 @@ func (s *Server) adminPurgeOrphans(c *gin.Context) {
 			Data:      r.Data,
 		}
 		if s.node != nil {
-			if sig, err := s.node.SignData(tombstone.SigningBytes()); err == nil {
+			if sig, err := s.node.SignData(tombstone.ZumUnterschreiben()); err == nil {
 				tombstone.Signature = sig
 			}
 		}

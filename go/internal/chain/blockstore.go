@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -33,7 +34,20 @@ type BlockStore interface {
 // kein Hintergrund-GC/Kompaktierung (schonend für RAM und SD/USB-Flash),
 // reines Go (cross-kompiliert mit CGO_ENABLED=0 für ARM).
 type boltStore struct {
-	db *bolt.DB
+	db         *bolt.DB
+	schlankBis atomic.Uint64 // R990: bis hier ohne ML-DSA-Unterschrift abgelegt (0 = nirgends)
+}
+
+// blockRoh sucht einen Block im vollen, dann im schlanken Bereich.
+func blockRoh(tx *bolt.Tx, height uint64) []byte {
+	k := heightKey(height)
+	if v := tx.Bucket(blocksBucket).Get(k); v != nil {
+		return v
+	}
+	if b := tx.Bucket(schlankBucket); b != nil {
+		return b.Get(k)
+	}
+	return nil
 }
 
 // heightKey kodiert die Höhe als 8-Byte big-endian — so ist die
@@ -62,20 +76,40 @@ func OpenBlockStore(dir string) (BlockStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("chain: Bucket anlegen: %w", err)
 	}
-	return &boltStore{db: db}, nil
+	s := &boltStore{db: db}
+	s.schlankStandLesen()
+	return s, nil
 }
 
 func (s *boltStore) Put(height uint64, blk *Block) error {
 	data := encodeBlockBinary(blk)
-	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(blocksBucket).Put(heightKey(height), data)
+	ersetzt := false
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		// R990: Ein neuer Ast ersetzt auch schlank abgelegte Blöcke ab hier –
+		// sonst bliebe der alte Ast darunter liegen.
+		if sb := tx.Bucket(schlankBucket); sb != nil && height <= s.schlankBis.Load() {
+			for h := height; h <= s.schlankBis.Load(); h++ {
+				if err := sb.Delete(heightKey(h)); err != nil {
+					return err
+				}
+			}
+			ersetzt = true
+		}
+		b := tx.Bucket(blocksBucket)
+		b.FillPercent = 0.95 // Blöcke kommen immer hinten dazu
+		return b.Put(heightKey(height), data)
 	})
+	if err == nil && ersetzt {
+		s.schlankBis.Store(0)
+		s.schlankStandLesen()
+	}
+	return err
 }
 
 func (s *boltStore) Get(height uint64) (*Block, error) {
 	var blk *Block
 	err := s.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(blocksBucket).Get(heightKey(height))
+		v := blockRoh(tx, height)
 		if v == nil {
 			return fmt.Errorf("chain: Block %d nicht gefunden", height)
 		}
@@ -96,7 +130,7 @@ func (s *boltStore) Get(height uint64) (*Block, error) {
 func (s *boltStore) Has(height uint64) (bool, error) {
 	found := false
 	err := s.db.View(func(tx *bolt.Tx) error {
-		found = tx.Bucket(blocksBucket).Get(heightKey(height)) != nil
+		found = blockRoh(tx, height) != nil
 		return nil
 	})
 	return found, err

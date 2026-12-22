@@ -134,6 +134,7 @@ func main() {
 	// Signaturpruefung fuer eingehende Records aktivieren: der Store nutzt
 	// die VerifySignature-Methode des Nodes (Peer-ID → Public Key → Verify).
 	store.SetSignatureVerifier(node.VerifySignature)
+	store.SetSigner(node.ID().String(), node.SignData) // R991
 
 	if err := node.Bootstrap(ctx); err != nil {
 		log.Warn("Bootstrap incomplete (running standalone)", zap.Error(err))
@@ -748,6 +749,15 @@ func main() {
 					zap.String("genesis_hash", hex.EncodeToString(gh[:])))
 				// Chain an P2P anbinden: Aufhol-Sync beim Peer-Connect + Live-Block-Topic.
 				node.AttachChain(ctx, bc)
+				// R990: alte Blöcke ohne ML-DSA-Unterschrift ablegen (Gründer behalten alles).
+				log.Info("Chain-Ablage", zap.Bool("voller_bestand", bc.ArchivNode()), zap.Uint64("voll_ab", bc.VollAb()))
+				go bc.SchlankHalten(ctx, func(fehler string, vollAb uint64, n int) {
+					if fehler != "" {
+						log.Warn("Chain-Ablage: abgebrochen", zap.String("grund", fehler))
+						return
+					}
+					log.Info("Chain-Ablage: alte Blöcke schlank abgelegt", zap.Int("bloecke", n), zap.Uint64("voll_ab", vollAb))
+				})
 				// Astwahl: Liegt dieser Node auf dem verlierenden Ast einer Abzweigung,
 				// Chain GESICHERT beiseitelegen und mit Fehlercode beenden – systemd
 				// startet neu (Restart=on-failure), die Sync-Sperre übernimmt den

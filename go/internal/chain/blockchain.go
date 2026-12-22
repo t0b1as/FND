@@ -49,6 +49,7 @@ type Blockchain struct {
 	// onImportTx nimmt eine über das Netz empfangene Transaktion in den Mempool
 	// auf. Der Server hängt hier mempool.Add ein. Nil = keine Tx-Übernahme.
 	onImportTx func(*Transaction) error
+	fenster      map[uint64]fensterBlock // R990: Erzeuger/Staker der letzten Blöcke
 	store        BlockStore     // Block-Persistenz (bbolt); nil → Fallback auf JSON-Dateien
 }
 
@@ -469,6 +470,10 @@ const ValidatorLookback uint64 = 100
 //  2. On-chain gestakte Adressen (>= MinValidatorStake): so tritt ein neuer Node bei.
 //  3. Bootstrap-Set (Config) NUR als Anschub, solange es noch keine Historie gibt
 //     (Höhe 0) — sonst könnte die allererste Kette nie starten.
+//
+// R990: Aus den Blöcken des Fensters werden nur Erzeuger und Staker gebraucht.
+// Sie bleiben im Speicher (bc.fenster); vorher wurden nach JEDEM Block alle 100
+// Blöcke neu gelesen und entpackt, beim Nachladen also hundertfach.
 func (bc *Blockchain) deriveValidatorSetLocked() {
 	seen := map[Address]bool{}
 	var union []Address
@@ -489,16 +494,27 @@ func (bc *Blockchain) deriveValidatorSetLocked() {
 			from = bc.height - ValidatorLookback + 1
 		}
 		for h := from; h <= bc.height; h++ {
-			blk, err := bc.loadBlock(h)
-			if err != nil || blk == nil {
-				continue
-			}
-			add(blk.Header.Proposer)
-			recentProducer[blk.Header.Proposer] = true
-			for _, tx := range blk.Transactions {
-				if tx != nil && tx.Type == TxStake {
-					recentStaker[tx.From] = true
+			f, ok := bc.fenster[h]
+			if !ok {
+				blk, err := bc.loadBlock(h)
+				if err != nil || blk == nil {
+					continue
 				}
+				f = fensterAus(blk)
+				if bc.fenster == nil {
+					bc.fenster = make(map[uint64]fensterBlock, ValidatorLookback+1)
+				}
+				bc.fenster[h] = f
+			}
+			add(f.proposer)
+			recentProducer[f.proposer] = true
+			for _, a := range f.staker {
+				recentStaker[a] = true
+			}
+		}
+		for h := range bc.fenster {
+			if h < from || h > bc.height {
+				delete(bc.fenster, h)
 			}
 		}
 	}
@@ -769,6 +785,7 @@ func (bc *Blockchain) blockPath(height uint64) string {
 // Store gesetzt (z.B. während einer Migration oder in Tests), fällt es auf das
 // alte JSON-Datei-Format zurück.
 func (bc *Blockchain) persistBlock(blk *Block) error {
+	delete(bc.fenster, blk.Header.Height) // R990: wird gleich ersetzt
 	if bc.store != nil {
 		return bc.store.Put(blk.Header.Height, blk)
 	}
@@ -923,6 +940,7 @@ func (bc *Blockchain) load() error {
 	bc.state = st
 	bc.head = head
 	bc.height = m.Height
+	bc.fenster = nil // R990
 
 	// R705: Wurde gerade voll durchgerechnet, SOFORT ein Abbild ablegen.
 	//
@@ -962,4 +980,20 @@ func (bc *Blockchain) loadBlockJSON(height uint64) (*Block, error) {
 		return nil, err
 	}
 	return wireToBlock(&w)
+}
+
+// fensterBlock: was die Ableitung des Validator-Sets aus einem Block braucht.
+type fensterBlock struct {
+	proposer Address
+	staker   []Address
+}
+
+func fensterAus(blk *Block) fensterBlock {
+	f := fensterBlock{proposer: blk.Header.Proposer}
+	for _, tx := range blk.Transactions {
+		if tx != nil && tx.Type == TxStake {
+			f.staker = append(f.staker, tx.From)
+		}
+	}
+	return f
 }

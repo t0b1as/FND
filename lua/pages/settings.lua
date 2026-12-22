@@ -2089,7 +2089,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
     $('pp-verkaeufe').innerHTML = '<table class="hs-tab"><thead><tr><th>Datum</th><th>Angebot</th><th>Käufer / Lieferung</th><th>Stück · €</th><th>Versendet</th></tr></thead><tbody>' +
       l.map(function(v){
         return '<tr style="vertical-align:top"><td>' + new Date(v.zeit * 1000).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) +
-          (v.modus !== 'live' ? '<br><i>Sandbox</i>' : '') + '</td><td><a href="/listings/' + encodeURIComponent(v.listing_id) + '">' + esc(v.titel) + '</a></td><td><b>' + esc(v.name || '–') + '</b><br>' +
+          (v.modus !== 'live' ? '<br><i>Sandbox</i>' : '') + (v.ungeprueft ? '<br><b style="color:#ffc94d" title="Nicht bestätigt, der Bestand wurde nicht geändert. Erst versenden, wenn das Geld in PayPal steht.">bitte prüfen</b>' + (v.grund ? '<br><span style="font-size:11px;opacity:.75">' + esc(v.grund) + '</span>' : '') : '') + '</td><td><a href="/listings/' + encodeURIComponent(v.listing_id) + '">' + esc(v.titel) + '</a></td><td><b>' + esc(v.name || '–') + '</b><br>' +
           (v.versand ? adr(v.adresse) : '<i>Abholung</i>') + (v.email ? '<br><span style="opacity:.75">' + esc(v.email) + '</span>' : '') +
           '<br><span style="opacity:.6;font-size:11px">' + esc(v.bestellung) + '</span></td><td>' + esc(v.anzahl) + ' · ' + esc(String(v.betrag_eur).replace('.', ',')) + '</td><td>' +
           (v.versand ? '<input type="checkbox" data-pp-versand="' + esc(v.bestellung) + '" data-pp-listing="' + esc(v.listing_id) + '"' + (v.versendet ? ' checked' : '') + '>' : '–') + '</td></tr>';

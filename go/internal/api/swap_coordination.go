@@ -150,8 +150,13 @@ func (sc *swapCoordinator) handleSwapInit(peerID string, data []byte) []byte {
 	}
 	swapID := "seller-" + msg.OrderID + "-" + msg.Hashlock[:8]
 	amountFND := msg.AmountFND
-	if amountFND <= 0 {
+	if !(amountFND > 0) {
 		return []byte(`{"ok":false,"error":"Menge ungültig"}`)
+	}
+	// R991: Eine Anfrage reserviert Bestand, ohne dass der Käufer schon etwas
+	// gesperrt hat. Je Node deshalb nur wenige zugleich.
+	if !swapAnfrageErlaubt(peerID, msg.OrderID, swapID) {
+		return []byte(`{"ok":false,"error":"Zu viele offene Kaufanfragen von diesem Node – bitte erst abschließen oder später erneut versuchen"}`)
 	}
 	// Teilmenge reservieren (bis zum Ende dieses Swaps), damit parallele
 	// Teilkäufe nicht mehr verkaufen, als die Order hergibt.
@@ -582,4 +587,65 @@ func releaseOrderPart(orderID, swapID string) {
 			delete(reserv, orderID)
 		}
 	}
+}
+
+// ── Drosselung der Kaufanfragen je Node (R991) ──────────────────────────────
+
+const (
+	swapOffenJeNode  = 10
+	swapStundeJeNode = 40
+)
+
+type swapAnfrage struct {
+	order, swap string
+	seit        time.Time
+}
+
+var (
+	swapAnfragenMu sync.Mutex
+	swapAnfragen   = map[string][]swapAnfrage{} // Node → Anfragen der letzten Stunde
+)
+
+func orderPartReserviert(orderID, swapID string) bool {
+	reservMu.Lock()
+	defer reservMu.Unlock()
+	_, ok := reserv[orderID][swapID]
+	return ok
+}
+
+// swapAnfrageErlaubt zählt offene (noch reservierte) und jüngste Anfragen.
+func swapAnfrageErlaubt(peerID, orderID, swapID string) bool {
+	swapAnfragenMu.Lock()
+	defer swapAnfragenMu.Unlock()
+	jetzt := time.Now()
+	offen, stunde := 0, 0
+	for p, l := range swapAnfragen {
+		var rest []swapAnfrage
+		for _, a := range l {
+			frisch := jetzt.Sub(a.seit) < time.Hour
+			res := orderPartReserviert(a.order, a.swap)
+			if !frisch && !res {
+				continue
+			}
+			rest = append(rest, a)
+			if p == peerID {
+				if res {
+					offen++
+				}
+				if frisch {
+					stunde++
+				}
+			}
+		}
+		if len(rest) == 0 {
+			delete(swapAnfragen, p)
+		} else {
+			swapAnfragen[p] = rest
+		}
+	}
+	if offen >= swapOffenJeNode || stunde >= swapStundeJeNode {
+		return false
+	}
+	swapAnfragen[peerID] = append(swapAnfragen[peerID], swapAnfrage{orderID, swapID, jetzt})
+	return true
 }

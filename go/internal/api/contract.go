@@ -323,18 +323,11 @@ func (s *Server) escrowCreate(c *gin.Context) {
 		// regeln die Beteiligten im Kaufvertrag bzw. per Nachricht.
 		delivery = "rent"
 	}
-	_ = s.store.Put(&storage.Record{
-		ID:        "purchase-" + strings.ToLower(trimHexPrefix(txHash)),
-		Type:      storage.RecordPurchase,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Data: map[string]any{
-			"listing_id": req.ListingID, "quantity": qty,
-			"delivery": delivery, "shipping_fnd": shippingFND,
-			"variant": variante,
-		},
+	s.kaufVermerkSpeichern(txHash, req.ListingID, qty, map[string]any{ // R990: unterschrieben
+		"listing_id": req.ListingID, "quantity": qty,
+		"delivery": delivery, "shipping_fnd": shippingFND,
+		"variant": variante,
 	})
-	invalidatePurchaseIndex() // neuer Kaufvermerk: Zwischenspeicher verwerfen
 	if req.ListingID != "" {
 		s.settleListingStock(req.ListingID, qty) // Kaufvermerk zählt ab jetzt
 		// Verkauf SOFORT dem Verkäufer-Node melden (R578). Ohne das müsste der
@@ -1234,6 +1227,7 @@ func (s *Server) purchaseIndex() map[string]*purchaseInfo {
 		return purchaseIdx
 	}
 	idx := map[string]*purchaseInfo{}
+	angebote := map[string]map[string]any{}
 	if s.store != nil {
 		if recs, err := s.store.List(storage.RecordPurchase); err == nil {
 			for _, r := range recs {
@@ -1248,13 +1242,37 @@ func (s *Server) purchaseIndex() map[string]*purchaseInfo {
 				if q, ok := toFloatOK(r.Data["quantity"]); ok && q >= 1 {
 					n = int(q)
 				}
+				// R990: Nur belegte Käufe zählen – sonst ließe sich jedes Angebot
+				// mit erfundenen Vermerken als ausverkauft anzeigen.
+				tx := kaufKennungNorm(r.ID)
+				if _, eigen := eigeneKaeufe.Load(tx); !eigen {
+					l, ok := angebote[lid]
+					if !ok {
+						if lr, e := s.store.Get(storage.RecordListing, lid); e == nil && lr != nil && lr.DeletedAt == nil {
+							l = lr.Data
+						}
+						angebote[lid] = l
+					}
+					von := ""
+					if len(r.Signature) > 0 {
+						von = r.OwnerID // Unterschrift wurde bei der Annahme geprüft
+					}
+					beweis, _ := r.Data["nachweis"].(string)
+					g := s.kaufGeprueft(tx, lid, n, l, von, beweis)
+					if g < 1 && istPayPalKauf(tx) {
+						g = s.paypalVermerkPruefen(r, tx, lid, n) // R991
+					}
+					if n = g; n < 1 {
+						continue
+					}
+				}
 				pi := idx[lid]
 				if pi == nil {
 					pi = &purchaseInfo{txs: map[string]int{}}
 					idx[lid] = pi
 				}
 				pi.qty += n
-				pi.txs[strings.ToLower(strings.TrimPrefix(r.ID, "purchase-"))] = n
+				pi.txs[tx] = n
 			}
 		}
 	}
@@ -1353,7 +1371,7 @@ func (s *Server) applySale(listingID, tx string, n int) bool {
 	// das verwarfen sie die geänderte Fassung stillschweigend – der Bestand kam
 	// dort nie an.
 	if s.node != nil && len(rec.Signature) > 0 {
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -1618,6 +1636,7 @@ type listingSoldMsg struct {
 	Tx        string     `json:"tx"`
 	Quantity  int        `json:"quantity"`
 	PayPal    *mpVerkauf `json:"paypal,omitempty"` // R922: Kauf per PayPal, mit Lieferadresse
+	Nachweis  string     `json:"nachweis,omitempty"` // R990: Beleg des Verbundschlüssels
 }
 
 // notifySaleToOwner meldet den Kauf direkt an den Node, dem das Angebot gehört.
@@ -1652,17 +1671,9 @@ func (s *Server) registerListingSoldProtocol() {
 		if json.Unmarshal(data, &m) != nil || m.ListingID == "" || m.Tx == "" {
 			return []byte(`{"ok":false}`)
 		}
-		n := m.Quantity
-		if n < 1 {
-			n = 1
-		}
-		// applySale prüft selbst: nur eigenes Angebot, jede Kennung nur einmal.
-		s.applySale(m.ListingID, m.Tx, n)
-		// R922: PayPal-Kauf – Lieferadresse für den Verkäufer vermerken und melden.
-		if m.PayPal != nil && m.PayPal.ListingID == m.ListingID && strings.HasPrefix(m.Tx, "pp") {
-			if rec, err := s.store.Get(storage.RecordListing, m.ListingID); err == nil && rec != nil && rec.OwnerID == s.nodeID() {
-				s.mpVerkaufVermerken(rec.Data, *m.PayPal)
-			}
+		// R990: nur geprüfte Käufe ändern den Bestand (verkauf_pruefung.go).
+		if !s.verkaufMeldungBearbeiten(peerID, m) {
+			return []byte(`{"ok":false}`)
 		}
 		return []byte(`{"ok":true}`)
 	})

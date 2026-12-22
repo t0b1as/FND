@@ -83,7 +83,9 @@ func (bc *Blockchain) PruefeKonkurrenzblock(data []byte, vorfahr uint64) error {
 		}
 		if b.Header.Proposer == signer {
 			erlaubt = true
-			pqSchluessel = pqSchluessel || len(b.Commit) > 1
+			// Schlank abgelegte Blöcke (R990) tragen sie nicht mehr – dann gilt
+			// der hinterlegte Schlüssel.
+			pqSchluessel = pqSchluessel || len(b.Commit) > 1 || h < bc.VollAb()
 		}
 	}
 	for _, a := range foundingAddrs() {

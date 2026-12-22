@@ -62,6 +62,8 @@ func (s *Server) chainStatus(c *gin.Context) {
 		// Eigene Rolle: die Validator-Adresse ist die Node-Wallet (node.seed).
 		"my_validator_addr": myAddr,
 		"i_am_validator":    canSign && inSet,
+		"full_archive":      s.chain.ArchivNode(), // R990
+		"full_from":         s.chain.VollAb(),
 	}
 	// Diagnose: warum (nicht) Validator? Stake, Aktivitätsfenster, Produktion.
 	if self, ok := chain.AddressFromHex(myAddr); ok {

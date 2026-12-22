@@ -3,6 +3,7 @@ package chain
 import (
 	"errors"
 	"sync"
+	"time"
 )
 
 // Mempool sammelt validierte, noch nicht in einem Block enthaltene
@@ -13,20 +14,45 @@ type Mempool struct {
 	txs  []*Transaction
 	seen map[[32]byte]bool
 	max  int
+	// R991: Grenzen, damit niemand den Speicher mit wertlosen Transaktionen füllt.
+	info map[[32]byte]txInfo
+	je   map[Address]int // wartende je Absender
+	leer int             // wartende von Konten ohne Guthaben und Vorgeschichte
 }
+
+type txInfo struct {
+	seit time.Time
+	von  Address
+	leer bool
+}
+
+const (
+	mempoolJeAbsender = 300           // wartende Transaktionen je Konto
+	mempoolLeere      = 1000          // Plätze für unbekannte Konten insgesamt
+	mempoolVerfall    = 6 * time.Hour // so lange bleibt eine nicht eingebaute liegen
+)
 
 // NewMempool erzeugt einen Mempool mit Kapazitätsgrenze.
 func NewMempool(max int) *Mempool {
 	if max <= 0 {
 		max = 10000
 	}
-	return &Mempool{seen: make(map[[32]byte]bool), max: max}
+	return &Mempool{seen: make(map[[32]byte]bool), max: max, info: map[[32]byte]txInfo{}, je: map[Address]int{}}
 }
 
 // Add prüft die Signatur und legt die Tx ab (Dedup nach Hash). Die volle
 // State-Validierung (Nonce, Guthaben) erfolgt erst bei der Block-Anwendung;
 // hier nur die billige Signaturprüfung als Spam-/Müll-Filter.
-func (m *Mempool) Add(tx *Transaction) error {
+func (m *Mempool) Add(tx *Transaction) error { return m.aufnehmen(tx, false) }
+
+// AddAusNetz nimmt eine Transaktion von einem anderen Node an. leeresKonto:
+// Der Absender hat weder Guthaben noch je etwas gesendet – solche Konten kosten
+// nichts, deshalb teilen sie sich wenige Plätze (R991).
+func (m *Mempool) AddAusNetz(tx *Transaction, leeresKonto bool) error {
+	return m.aufnehmen(tx, leeresKonto)
+}
+
+func (m *Mempool) aufnehmen(tx *Transaction, leer bool) error {
 	// TxStorageReward (Mint) darf NIEMALS über den Mempool eingereicht werden.
 	// Dieser Tx-Typ wird ausschließlich vom Block-Produzenten beim Blockbau aus
 	// den lokal gesammelten Quittungen erzeugt. Würde der Mempool ihn annehmen,
@@ -46,12 +72,62 @@ func (m *Mempool) Add(tx *Transaction) error {
 	if m.seen[h] {
 		return errors.New("mempool: Transaktion bereits bekannt")
 	}
+	m.verfallenLocked(time.Now())
 	if len(m.txs) >= m.max {
 		return errors.New("mempool: voll")
 	}
+	if m.je[tx.From] >= mempoolJeAbsender {
+		return errors.New("mempool: zu viele wartende Transaktionen dieses Kontos")
+	}
+	if leer && m.leer >= mempoolLeere {
+		return errors.New("mempool: zu viele Transaktionen unbekannter Konten")
+	}
 	m.seen[h] = true
 	m.txs = append(m.txs, tx)
+	m.info[h] = txInfo{seit: time.Now(), von: tx.From, leer: leer}
+	m.je[tx.From]++
+	if leer {
+		m.leer++
+	}
 	return nil
+}
+
+// abmeldenLocked nimmt eine Transaktion aus der Zählung.
+func (m *Mempool) abmeldenLocked(h [32]byte) {
+	i, ok := m.info[h]
+	if !ok {
+		return
+	}
+	delete(m.info, h)
+	if m.je[i.von]--; m.je[i.von] <= 0 {
+		delete(m.je, i.von)
+	}
+	if i.leer {
+		m.leer--
+	}
+}
+
+// verfallenLocked entfernt Transaktionen, die niemand einbauen konnte. Ihr Hash
+// wird vergessen: Wer sie noch braucht, kann sie erneut einreichen.
+func (m *Mempool) verfallenLocked(jetzt time.Time) {
+	// Aufnahme geschieht in zeitlicher Folge: Ist die erste frisch, sind es alle.
+	if len(m.txs) == 0 || jetzt.Sub(m.info[m.txs[0].Hash()].seit) < mempoolVerfall {
+		return
+	}
+	keep := m.txs[:0]
+	for _, tx := range m.txs {
+		h := tx.Hash()
+		if jetzt.Sub(m.info[h].seit) >= mempoolVerfall {
+			m.abmeldenLocked(h)
+			delete(m.seen, h)
+			continue
+		}
+		keep = append(keep, tx)
+	}
+	for i := len(keep); i < len(m.txs); i++ {
+		m.txs[i] = nil
+	}
+	m.txs = keep
 }
 
 // Take entnimmt bis zu n Transaktionen (für die Block-Produktion) und entfernt
@@ -68,7 +144,9 @@ func (m *Mempool) Take(n int) []*Transaction {
 	m.txs = make([]*Transaction, len(rest))
 	copy(m.txs, rest)
 	for _, tx := range out {
-		delete(m.seen, tx.Hash())
+		h := tx.Hash()
+		m.abmeldenLocked(h)
+		delete(m.seen, h)
 	}
 	return out
 }
@@ -102,7 +180,8 @@ func (m *Mempool) RemoveHashes(drop map[[32]byte]bool) int {
 	keep := m.txs[:0]
 	n := 0
 	for _, tx := range m.txs {
-		if drop[tx.Hash()] {
+		if h := tx.Hash(); drop[h] {
+			m.abmeldenLocked(h)
 			n++
 			continue
 		}

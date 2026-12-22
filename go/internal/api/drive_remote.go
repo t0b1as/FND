@@ -151,7 +151,7 @@ func (s *Server) registerDriveActionProtocol() {
 			prec.Data["fid"] = strings.ToLower(m.FID) // nicht überschreibbar
 			prec.Data["name"] = s.displayNameFor(m.FID)
 			prec.UpdatedAt = time.Now()
-			if sig, e := s.node.SignData(prec.SigningBytes()); e == nil {
+			if sig, e := s.node.SignData(prec.ZumUnterschreiben()); e == nil {
 				prec.Signature = sig
 			}
 			if s.store.Put(prec) != nil {

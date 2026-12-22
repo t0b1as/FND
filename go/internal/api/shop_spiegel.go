@@ -872,7 +872,7 @@ func (s *Server) shopSpiegelAnlegen(ctx context.Context, body map[string]any, id
 		Data:      body,
 	}
 	if s.node != nil {
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -902,7 +902,7 @@ func (s *Server) shopSpiegelAendern(ctx context.Context, rec *storage.Record, bo
 	s.applyListingUpdate(rec, body)
 	rec.UpdatedAt = time.Now()
 	if s.node != nil {
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -951,7 +951,7 @@ func (s *Server) shopSpiegelLoeschenMit(rec *storage.Record, bilderWeg bool) err
 			DeletedAt: &now,
 			Data:      rec.Data,
 		}
-		if sig, err := s.node.SignData(tomb.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(tomb.ZumUnterschreiben()); err == nil {
 			tomb.Signature = sig
 		}
 		_ = s.store.PutSynced(tomb)

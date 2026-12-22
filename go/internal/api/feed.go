@@ -294,7 +294,7 @@ func (s *Server) feedAblegen(rec *storage.Record) error {
 	rec.UpdatedAt = rec.CreatedAt
 	if s.node != nil {
 		rec.OwnerID = s.nodeID()
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}

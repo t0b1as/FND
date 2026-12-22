@@ -33,6 +33,18 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R991:** Offene Punkte aus der Durchsicht, zweiter Teil.
+  - PayPal (`paypal_nachschlagen.go`): Meldet ein nicht vertrauter Node einen Verkauf, fragt der Verkäufer-Node die Bestellung selbst ab (GET, gleicher PayPal-Zugang nötig): Status, Empfänger, Angebot (sku), Menge, Zahlung ↔ Kauf-Kennung. Sonst „bitte prüfen" mit Grund. Kaufvermerke tragen die Bestellnummer, damit es auch über den Abgleich geht. Gegen echtes PayPal noch nicht erprobt.
+  - Fassungen (`storage/fassung.go`): Änderungsdatum steht als `_stand` in den unterschriebenen Daten; `Put` stempelt Datensätze aus dem Netz nicht mehr neu; ohne Unterschrift lässt sich keine unterschriebene Fassung ersetzen; `HandleIncoming` prüft das Datum. Löschmarken eigener Einträge werden unterschrieben. Eigener Altbestand wird eine Minute nach dem Start einmal neu unterschrieben.
+  - Neues Angebot: Unterschrift erst nach dem Bereinigen der Eigenschaften (vorher u. U. ungültig → auf anderen Nodes unsichtbar).
+  - Bestandsabgleich (`p2p/abgleich.go`): Liste aus Kennung + Stand, dann nur Fehlendes in Paketen (250/6 MB); versteht Nodes vor R991.
+  - Mempool: 300 je Konto, 1000 Plätze für unbekannte Konten, Verfall nach 6 h, Nonce-Prüfung für Transaktionen aus dem Netz. Swap-Anfragen: 10 offene, 40 je Stunde und Node.
+- [x] **R990:** Offene Punkte aus der Durchsicht, erster Teil.
+  - Verkäufe (`verkauf_pruefung.go`): FND-Kauf zählt nur mit passender Hinterlegung auf der Chain (Inhalts-Hash, Betrag; halber Mindestpreis als Untergrenze wegen Preisänderungen). PayPal nur von eigenem Node, Heimnetz (Adresse der Verbindung) oder mit `FUNDUS_CLUSTER_KEY`; sonst „bitte prüfen" ohne Bestandsänderung. Kaufvermerke werden vom Node unterschrieben, unbelegte zählen nicht.
+  - Chain-Ablage (`schlank.go`): ab Block 1.000.000 und 20.000 Blöcke unter dem Kopf ohne ML-DSA-Unterschrift, eigener bbolt-Bereich. Nur so viel auf einmal, dass die Liste freier Seiten klein bleibt (sie wird je Block mitgeschrieben). Gründer = Archiv.
+  - Chain-Abgleich: `kind=blocks` (200 Blöcke/4 MB je Anfrage), nur ein Nachladen zugleich, Rückfall auf Einzelabruf. `voll_ab` in der Antwort.
+  - Validator-Set: Fenster der letzten 100 Blöcke im Speicher (Messung: 194 µs → 7 µs je Block).
+  - Offen: Datei schrumpft nicht (bbolt); Alternative wäre ML-DSA nur an jedem n-ten leeren Block (Konsensänderung).
 - [x] **R989:** Durchsicht des ganzen Codes (go vet, staticcheck, errcheck, ineffassign, -race; gezielt gelesen: P2P-Eingänge, Chain, Dateispeicher, Abgleich). Belegt und behoben:
   - Dateispeicher: Chunk-Kennung ungeprüft im Pfad (Schreiben außerhalb des Verzeichnisses), `store` ohne Hash-Prüfung, `delete` für jeden Peer, Absturz bei kurzer Kennung → `chunk_pruefung.go`.
   - Astwahl: Block des anderen Nodes ungeprüft → erfundener Block löste Rückbau + Neustart aus. `PruefeKonkurrenzblock`, `RueckbauErlaubt` (höchstens 17.280 Blöcke, tiefer nur beim rein eigenen Ast).
@@ -45,14 +57,7 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
   - nginx: CSS/JS gepackt (315 kB → 89 kB beim Erstaufruf).
 
 ### Offene Punkte aus der Durchsicht R989 (nach Dringlichkeit)
-- [ ] **Verkaufsmeldung ohne Nachweis** (`listing-sold`): Jeder Node kann fremde Angebote als verkauft melden (Bestand 0) und Push auslösen. Kauf mit FND gegen Escrow auf der Chain prüfen; PayPal gegen die Bestellung beim Verkäufer.
-- [ ] **Chain wächst um 72 MB/Tag** (4,2 kB je leerem Block seit den ML-DSA-Unterschriften, vorher 14,5 MB) – rund 26 GB/Jahr je Node. Alte Unterschriften/Blöcke unterhalb eines Abbilds abwerfen oder leere Blöcke seltener.
-- [ ] `UpdatedAt` ist nicht mit unterschrieben: Eine alte, gültig signierte Fassung lässt sich mit neuem Datum wieder einspielen (alter Preis/Bestand).
-- [ ] Mempool: keine Grenze je Konto, kein Verfall – 10.000 Transaktionen ohne Guthaben blockieren ihn.
-- [ ] Swap-Anfragen reservieren Order-Teile ohne Gegenleistung (jeder Node, beliebig oft).
 - [ ] Push-/Anrufmeldungen von jedem Node an jedes Konto (nur gedrosselt).
-- [ ] Chain-Abgleich blockweise statt einzeln (ein Stream je Block); Validator-Set-Fenster zwischenspeichern (100 Blöcke werden je Import neu gelesen).
-- [ ] Bestandsabgleich nur mit Änderungen (heute alles, ab 32 MB bricht er ab).
 - [ ] Chunk-Übertragung ohne JSON/Base64 (heute ein Drittel mehr Daten, ein Mehrfaches an Speicher).
 - [ ] 56 Vollscans über Datensatztypen je Anfrage (Feed, Drive, Partner, Markt) → Zwischenspeicher wie bei Angeboten.
 - [ ] 52 unbenutzte Funktionen/Felder entfernen; 16 veraltete Tests anpassen.

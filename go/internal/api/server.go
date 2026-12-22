@@ -321,7 +321,13 @@ func (s *Server) WithChain(bc *chain.Blockchain, mp *chain.Mempool) *Server {
 		if s.mempool == nil {
 			return nil
 		}
-		return s.mempool.Add(tx)
+		// R991: billig prüfen, bevor sie Platz belegt.
+		guthaben, nonce := s.chain.AccountInfo(tx.From)
+		if tx.Nonce < nonce || tx.Nonce > nonce+500 {
+			return fmt.Errorf("mempool: Nonce %d passt nicht (Konto bei %d)", tx.Nonce, nonce)
+		}
+		leer := nonce == 0 && (guthaben == "" || guthaben == "0") && s.chain.StakeOf(tx.From).Sign() == 0
+		return s.mempool.AddAusNetz(tx, leer)
 	})
 	return s
 }
@@ -329,6 +335,7 @@ func (s *Server) WithChain(bc *chain.Blockchain, mp *chain.Mempool) *Server {
 // Run startet den HTTP-Server auf der konfigurierten Adresse (blockierend).
 func (s *Server) Run() error {
 	s.diagnoseStarten() // R979
+	s.safeGo("stand-nachtragen", func() { s.standNachtragen(time.Minute, 200*time.Millisecond) }) // R991
 	return s.srv.ListenAndServe()
 }
 
@@ -554,7 +561,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R989"
+const NodeRevision = "R991"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).
@@ -941,12 +948,6 @@ func (s *Server) createListing(c *gin.Context) {
 		UpdatedAt: time.Now(),
 		Data:      body,
 	}
-	// Record signieren (Owner-Authentizitaet, gegen Manipulation im P2P-Netz)
-	if s.node != nil {
-		if sig, err := s.node.SignData(record.SigningBytes()); err == nil {
-			record.Signature = sig
-		}
-	}
 	// Kategoriespezifische Eigenschaften übernehmen (R652) – nur Felder, die
 	// das Schema der gewählten Kategorie kennt.
 	if roh, ok := record.Data["attrs"].(map[string]any); ok {
@@ -955,6 +956,15 @@ func (s *Server) createListing(c *gin.Context) {
 			record.Data["attrs"] = sauber
 		} else {
 			delete(record.Data, "attrs")
+		}
+	}
+	// R991: erst jetzt unterschreiben – vorher geschah es VOR dem Bereinigen der
+	// Eigenschaften. Fiel dabei ein Feld weg, passte die Unterschrift nicht mehr,
+	// und alle anderen Nodes verwarfen das neue Angebot.
+	// Record signieren (Owner-Authentizitaet, gegen Manipulation im P2P-Netz)
+	if s.node != nil {
+		if sig, err := s.node.SignData(record.ZumUnterschreiben()); err == nil {
+			record.Signature = sig
 		}
 	}
 	// Vorschaubilder gleich im Voraus erzeugen (R631): Der Node hat die Dateien
@@ -1104,7 +1114,7 @@ func (s *Server) updateListing(c *gin.Context) {
 	existing.UpdatedAt = time.Now()
 	// Nach Aenderung neu signieren
 	if s.node != nil {
-		if sig, err := s.node.SignData(existing.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(existing.ZumUnterschreiben()); err == nil {
 			existing.Signature = sig
 		}
 	}
@@ -1210,7 +1220,7 @@ func (s *Server) deleteListing(c *gin.Context) {
 			DeletedAt: &now,
 			Data:      existing.Data,
 		}
-		if sig, err := s.node.SignData(tombstone.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(tombstone.ZumUnterschreiben()); err == nil {
 			tombstone.Signature = sig
 		}
 		// Lokalen Tombstone mit korrekter (adoptierter) OwnerID + Signatur

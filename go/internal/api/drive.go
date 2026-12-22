@@ -465,7 +465,7 @@ func (s *Server) driveSaveOwnProfile(c *gin.Context) {
 	}
 	if s.node != nil {
 		rec.OwnerID = s.node.ID().String()
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -584,7 +584,7 @@ func (s *Server) driveCreateRide(c *gin.Context) {
 	}
 	if s.node != nil {
 		rec.OwnerID = s.node.ID().String()
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -848,7 +848,7 @@ func (s *Server) driveSaveRide(rec *storage.Record, r *driveRide) {
 	rec.Data = toMap(r)
 	rec.UpdatedAt = time.Now()
 	if s.node != nil {
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
@@ -961,7 +961,7 @@ func (s *Server) driveRateDriver(c *gin.Context) {
 	}
 	if s.node != nil {
 		rec.OwnerID = s.node.ID().String()
-		if sig, err := s.node.SignData(rec.SigningBytes()); err == nil {
+		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
 			rec.Signature = sig
 		}
 	}
