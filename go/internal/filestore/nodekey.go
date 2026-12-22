@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"encoding/hex"
@@ -93,7 +94,7 @@ func loadOrCreateNodeWallet(keyDir string) (*NodeWalletInfo, error) {
 	}
 	// Seed als Zeilen-getrennte Wörter speichern, nur für den Besitzer lesbar.
 	content := strings.Join(words, "\n") + "\n"
-	if err := os.WriteFile(seedPath, []byte(content), 0o600); err != nil {
+	if err := dauerhaft.Schreiben(seedPath, []byte(content), 0o600); err != nil {
 		return nil, fmt.Errorf("filestore: node.seed schreiben: %w", err)
 	}
 	_ = os.Chmod(seedPath, 0o600)
@@ -141,7 +142,7 @@ func LoadOrCreateNodePQSeed(keyDir string) (seed []byte, ausDatei bool, err erro
 			if derr == nil {
 				// Festhalten: Wird node.seed später verschlüsselt (und der
 				// Klartext entfernt), muss der Schlüssel derselbe bleiben.
-				_ = os.WriteFile(pqPath, []byte(hex.EncodeToString(s)+"\n"), 0o600)
+				_ = dauerhaft.Schreiben(pqPath, []byte(hex.EncodeToString(s)+"\n"), 0o600)
 			}
 			return s, false, derr
 		}
@@ -153,7 +154,7 @@ func LoadOrCreateNodePQSeed(keyDir string) (seed []byte, ausDatei bool, err erro
 	if err := os.MkdirAll(keyDir, 0o700); err != nil {
 		return nil, true, err
 	}
-	if err := os.WriteFile(pqPath, []byte(hex.EncodeToString(b)+"\n"), 0o600); err != nil {
+	if err := dauerhaft.Schreiben(pqPath, []byte(hex.EncodeToString(b)+"\n"), 0o600); err != nil {
 		return nil, true, fmt.Errorf("filestore: node.pq schreiben: %w", err)
 	}
 	return b, true, nil

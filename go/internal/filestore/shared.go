@@ -8,6 +8,7 @@ package filestore
 // Dateien sind öffentlich auffindbar, der PersonalIndex bleibt privat.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -48,6 +49,8 @@ func NewSharedStore(dataDir string) *SharedStore {
 					s.files[f.Hash] = f
 				}
 			}
+		} else if len(raw) > 0 {
+			dauerhaft.UnlesbarBeiseite(s.path) // R989
 		}
 	}
 	return s
@@ -59,7 +62,7 @@ func (s *SharedStore) persist() {
 		list = append(list, f)
 	}
 	if data, err := json.Marshal(list); err == nil {
-		_ = os.WriteFile(s.path, data, 0o640)
+		_ = dauerhaft.Schreiben(s.path, data, 0o640) // R989
 	}
 }
 

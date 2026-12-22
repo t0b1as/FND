@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -143,7 +144,7 @@ func (fs *FileStore) RecreateNodeWallet() ([]string, string, error) {
 	// Neue Seed schreiben (überschreibt die alte node.seed).
 	seedPath := filepath.Join(fs.keyDir, nodeSeedFile)
 	content := strings.Join(words, "\n") + "\n"
-	if err := os.WriteFile(seedPath, []byte(content), 0o600); err != nil {
+	if err := dauerhaft.Schreiben(seedPath, []byte(content), 0o600); err != nil {
 		return nil, "", fmt.Errorf("filestore: node.seed schreiben: %w", err)
 	}
 	// Alten Anzeige-Passwortschutz entfernen (gehört zur alten Wallet).

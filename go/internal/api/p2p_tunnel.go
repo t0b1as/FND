@@ -15,6 +15,7 @@ package api
 // Eigentümer-Session. Öffentliche Seiten (Marktplatz etc.) bleiben frei.
 
 import (
+	"net/url"
 	"bufio"
 	"net"
 	"net/http/httputil"
@@ -76,6 +77,12 @@ func (s *Server) handleTunnelRequest(peerID string, data []byte) []byte {
 	// Ziel: der eigene lokale Webserver. Der Node bindet seine API auf
 	// 127.0.0.1; die Web-UI läuft über OpenResty auf Port 80. Wir reichen an den
 	// lokalen HTTP-Endpunkt weiter.
+	// R989: Nur echte Pfade. „:8188/…“ oder „@fremd.example/“ machten daraus
+	// sonst eine andere Adresse – ein Peer erreichte so jeden Dienst auf diesem
+	// Pi (auch solche, die nur lokal lauschen) oder ließ ihn fremde Seiten abrufen.
+	if !tunnelPfadGueltig(req.Path) {
+		return marshalTunnelErr("ungültiger Pfad")
+	}
 	targetURL := "http://127.0.0.1" + req.Path
 
 	httpReq, err := http.NewRequest(req.Method, targetURL, bytes.NewReader(req.Body))
@@ -84,6 +91,9 @@ func (s *Server) handleTunnelRequest(peerID string, data []byte) []byte {
 	}
 	for k, v := range req.Header {
 		httpReq.Header.Set(k, v)
+	}
+	for _, h := range tunnelStripHeaders { // R989: wie beim Streaming-Weg
+		httpReq.Header.Del(h)
 	}
 	// KRITISCH: Diesen Header setzen, damit die Admin-Middleware Tunnel-Anfragen
 	// erkennt und Admin-Zugriffe ohne Session blockiert.
@@ -117,6 +127,16 @@ func (s *Server) handleTunnelRequest(peerID string, data []byte) []byte {
 
 // tunnelHTTPClient ist der lokale Client für den Ziel-seitigen Weiterleitung.
 var tunnelHTTPClient = &http.Client{Timeout: 20 * time.Second}
+
+// tunnelPfadGueltig: Der zusammengesetzte Verweis muss auf diesen Webserver
+// zeigen und auf nichts anderes.
+func tunnelPfadGueltig(p string) bool {
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	u, err := url.Parse("http://127.0.0.1" + p)
+	return err == nil && u.Host == "127.0.0.1" && u.User == nil
+}
 
 func marshalTunnelErr(msg string) []byte {
 	out, _ := json.Marshal(tunnelResponse{Status: http.StatusBadGateway, Error: msg})

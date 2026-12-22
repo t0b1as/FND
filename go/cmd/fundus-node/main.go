@@ -624,6 +624,9 @@ func main() {
 			}
 			var expected [32]byte
 			api.DiagnosePhase("Vorbereitung der Chain") // R982
+			if a, ok := chain.AddressFromHex(cfg.ShopBridgeAuthority); ok {
+				chain.StartBruecke = a // R989: vor dem Nachrechnen
+			}
 			bc, err := chain.NewBlockchain(chainDir, proposer, genesis, expected)
 			api.DiagnosePhase("Chain laden") // R982
 			if err != nil {

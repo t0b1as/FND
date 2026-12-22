@@ -649,6 +649,12 @@ func (s *Store) HandleIncoming(topic string, fromPeerID string, data []byte) err
 		return nil
 	}
 
+	if !netzTypen[r.Type] { // R989
+		s.log.Warn("Eingehender Record eines rein lokalen Typs verworfen",
+			zap.String("peer", fromPeerID), zap.String("type", string(r.Type)))
+		return nil
+	}
+
 	// SICHERHEIT: Signatur pruefen. Ein signierter Record mit UNGUELTIGER
 	// Signatur wird sofort verworfen (Manipulationsversuch).
 	if !s.checkSignature(&r) {
@@ -804,6 +810,25 @@ func (s *Store) ListAllPublic() ([]*Record, error) {
 	return all, nil
 }
 
+// netzTypen: Datensatztypen, die von anderen Nodes angenommen werden (R989) –
+// der öffentliche Bestand und die persönlichen, verschlüsselten Einträge mit
+// eigenem Verteilweg. Alles andere (hinterlegte Wallet, Adressbuch,
+// Partnerprofil, Zahlungen, Buchungsindex …) ist NUR LOKAL. Vorher wurde jeder
+// Typ angenommen: Ein Peer konnte lokale Einträge überschreiben oder löschen.
+var netzTypen = func() map[RecordType]bool {
+	m := map[RecordType]bool{
+		RecordContacts: true, RecordEmailDir: true, RecordKeyDir: true,
+		RecordRating: true, RecordBackupPtr: true, RecordFeedGroups: true,
+	}
+	for _, t := range PublicRecordTypes {
+		m[t] = true
+	}
+	return m
+}()
+
+// AusNetzErlaubt meldet, ob ein Datensatztyp von anderen Nodes kommen darf.
+func AusNetzErlaubt(t RecordType) bool { return netzTypen[t] }
+
 // PutSynced speichert einen per Peer-Sync empfangenen Record. Anders als
 // HandleIncoming ist KEIN Replication-Target noetig - der Sync ist explizit
 // angefragt. Es gilt last-write-wins: ein vorhandener neuerer Record wird
@@ -811,6 +836,9 @@ func (s *Store) ListAllPublic() ([]*Record, error) {
 func (s *Store) PutSynced(r *Record) (err error) {
 	if r == nil || r.ID == "" || r.Type == "" {
 		return fmt.Errorf("store: ungueltiger sync-record")
+	}
+	if !netzTypen[r.Type] {
+		return fmt.Errorf("store: Typ %q wird nicht aus dem Netz angenommen", string(r.Type))
 	}
 	// Signatur pruefen (ungueltig signierte Records verwerfen)
 	if !s.checkSignature(r) {

@@ -11,6 +11,7 @@ package api
 // Schleife setzt unterbrochene Swaps fort.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -86,9 +87,8 @@ func (sc *swapCoordinator) saveTakersLocked() {
 		sc.logWarn("Käufer-Swaps: Verschlüsseln fehlgeschlagen", err)
 		return
 	}
-	tmp := dataPath + ".tmp"
-	if os.WriteFile(tmp, enc, 0o600) == nil {
-		_ = os.Rename(tmp, dataPath)
+	if err := dauerhaft.Schreiben(dataPath, enc, 0o600); err != nil { // R989
+		sc.logWarn("Käufer-Swaps: Schreiben fehlgeschlagen", err)
 	}
 }
 

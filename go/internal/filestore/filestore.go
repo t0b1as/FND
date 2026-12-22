@@ -18,6 +18,7 @@
 package filestore
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -217,6 +218,7 @@ type P2PAdapter interface {
 
 // FileStore verwaltet das dezentrale Filesharing.
 type FileStore struct {
+	chunkGeprueft sync.Map // R989: Kennungen, deren Inhalt seit dem Start geprüft ist
 	// R986: Pause je Ledger-Eintrag nach fehlgeschlagener Vorhaltungs-Prüfung.
 	challengeMu     sync.Mutex
 	challengeWarten map[string]time.Time
@@ -519,6 +521,9 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 			}
 			if strings.HasSuffix(name, ".tmp") {
 				continue // halbe Schreibvorgänge ignorieren
+			}
+			if !chunkKennungGueltig(name) {
+				continue // R989: keine Chunk-Datei
 			}
 			if _, seen := fs.chunks[name]; seen {
 				continue // schon auf einem anderen Volume gefunden
@@ -1493,15 +1498,11 @@ func (fs *FileStore) fetchChunkFromPeers(ctx context.Context, chunkHash string, 
 		var resp ChunkResponse
 		if json.Unmarshal(respData, &resp) != nil || !resp.OK { continue }
 
-		// Integritäts-Check per Hash NUR für echte Chunks. Manifeste werden
-		// unter dem Key "manifest_<contentHash>" abgelegt — deren Inhalt-Hash
-		// entspricht NICHT dem Key, daher hier kein Hash-Vergleich.
-		if !strings.HasPrefix(chunkHash, "manifest_") {
-			h := blake3Sum256(resp.Data)
-			if hex.EncodeToString(h[:]) != chunkHash {
-				fs.log.Warn("Chunk-Hash-Mismatch", zap.String("peer", pid[:8]))
-				continue
-			}
+		// Integrität: Chunks über ihren Hash, Manifeste (Kennung
+		// "manifest_<contentHash>") über die Datei, die sie beschreiben (R989).
+		if !chunkInhaltPasst(chunkHash, resp.Data) {
+			fs.log.Warn("Chunk-Hash-Mismatch", zap.String("peer", shortPeer(pid)))
+			continue
 		}
 
 		// Quittung ausstellen (Phase 2b): Dem Provider den Empfang signiert
@@ -1602,6 +1603,13 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		// Fremder Chunk fürs Netz — als gehostet markieren (host:-Owner), damit
 		// die GC ihn nicht als verwaist löscht. Die Quittung (Op=="receipt")
 		// liefert anschließend den echten Verdienst-Nachweis.
+		// R989: Inhalt muss zur Kennung passen. Vorher ließ sich unter jeder
+		// Kennung beliebiger Inhalt ablegen.
+		if !chunkKennungGueltig(req.ChunkHash) || len(req.Data) == 0 || len(req.Data) > ChunkSize+1024 ||
+			!chunkInhaltPasst(req.ChunkHash, req.Data) {
+			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "Inhalt passt nicht zur Kennung"})
+			return resp
+		}
 		if err := fs.storeChunkWithOwner(req.ChunkHash, req.Data, "host:remote"); err != nil {
 			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: err.Error()})
 			return resp
@@ -1656,8 +1664,10 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		return resp
 
 	case "delete":
-		_ = fs.deleteChunkLocal(req.ChunkHash)
-		resp, _ := json.Marshal(ChunkResponse{OK: true})
+		// R989: abgeschafft. Kein Node hat das je geschickt, aber jeder Peer
+		// konnte damit beliebige Chunks löschen – auch die eigenen Dateien des
+		// Betreibers.
+		resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "nicht erlaubt"})
 		return resp
 	}
 
@@ -1748,6 +1758,14 @@ func (fs *FileStore) storeChunkLocal(hash string, data []byte) error {
 // Mehrfaches Speichern desselben Chunks dedupliziert die Daten und fügt nur eine
 // weitere Referenz hinzu.
 func (fs *FileStore) storeChunkWithOwner(hash string, data []byte, owner string) error {
+	// R989: Die Kennung wird Teil des Dateipfads – nur gültige Formen annehmen.
+	if !chunkKennungGueltig(hash) {
+		return fmt.Errorf("filestore: ungültige Chunk-Kennung")
+	}
+	// Beschädigte Kopie? Dann verwerfen und unten neu schreiben. Vorher galt
+	// jeder vorhandene Dateiname als „haben wir schon“, eine kaputte Datei
+	// blieb für immer kaputt.
+	fs.chunkGroessePruefen(hash, int64(len(data)))
 	// Kapazitäts-Check: Limit ist AllocGB (tatsächlich reserviert)
 	fs.mu.RLock()
 	maxBytes    := fs.cfg.AllocGB * 1024 * 1024 * 1024
@@ -1776,15 +1794,10 @@ func (fs *FileStore) storeChunkWithOwner(hash string, data []byte, owner string)
 		if err := os.MkdirAll(filepath.Dir(p), 0750); err != nil {
 			return err
 		}
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, data, 0640); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, p); err != nil {
-			os.Remove(tmp)
-			return err
-		}
-		return nil
+		// R989: auf den Datenträger zwingen, bevor der Name gilt. Ohne das
+		// blieben nach einem harten Neustart Chunks mit richtigem Namen, aber
+		// leerem oder unvollständigem Inhalt zurück.
+		return dauerhaft.Schreiben(p, data, 0640)
 	}
 
 	usedVol := vol
@@ -1821,13 +1834,31 @@ func (fs *FileStore) storeChunkWithOwner(hash string, data []byte, owner string)
 }
 
 func (fs *FileStore) loadChunkLocal(hash string) ([]byte, error) {
+	if !chunkKennungGueltig(hash) {
+		return nil, fmt.Errorf("ungültige Chunk-Kennung")
+	}
 	fs.mu.RLock()
 	volPath, exists := fs.chunks[hash]
 	fs.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("chunk %s nicht lokal vorhanden", hash[:16])
 	}
-	return os.ReadFile(filepath.Join(volPath, "chunks", hash[:2], hash))
+	pfad := filepath.Join(volPath, "chunks", hash[:2], hash)
+	data, err := os.ReadFile(pfad)
+	if err != nil {
+		return nil, err
+	}
+	// R989: Beim ersten Lesen seit dem Start den Inhalt gegen die Kennung
+	// prüfen. Eine beschädigte Kopie wird beiseitegelegt; der Aufrufer holt den
+	// Chunk dann aus dem Netz, und die Datei ist wieder ganz.
+	if _, ok := fs.chunkGeprueft.Load(hash); !ok {
+		if !chunkInhaltPasst(hash, data) {
+			fs.chunkVerwerfen(hash, pfad, int64(len(data)))
+			return nil, fmt.Errorf("chunk %s beschädigt", hash[:16])
+		}
+		fs.chunkGeprueft.Store(hash, struct{}{})
+	}
+	return data, nil
 }
 
 // deleteChunkLocal entfernt einen Chunk bedingungslos (ohne Owner-Prüfung).

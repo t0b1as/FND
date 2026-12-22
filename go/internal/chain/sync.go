@@ -110,9 +110,14 @@ func (bc *Blockchain) ImportBlock(blk *Block) error {
 	// Volle Validierung gegen den aktuellen Head (Höhe, prev_hash, tx_root,
 	// state_root) auf dem echten State.
 	if err := ApplyBlock(bc.head, blk, bc.state, bc.feeCollector); err != nil {
+		var angefasst zustandAngefasst
+		if errors.As(err, &angefasst) {
+			bc.zustandZurueck() // R989
+		}
 		return err
 	}
 	if err := bc.persistBlock(blk); err != nil {
+		bc.zustandZurueck() // R989
 		return err
 	}
 	bc.head = &blk.Header

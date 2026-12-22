@@ -1,6 +1,8 @@
 package p2p
 
 import (
+	"io"
+	"github.com/fundus/node/internal/dauerhaft"
 	"net"
 	"context"
 	"encoding/json"
@@ -123,7 +125,7 @@ func loadOrCreateIdentity(dataDir string, log *zap.Logger) (crypto.PrivKey, erro
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("dataDir anlegen: %w", err)
 	}
-	if err := os.WriteFile(keyPath, raw, 0o600); err != nil {
+	if err := dauerhaft.Schreiben(keyPath, raw, 0o600); err != nil {
 		return nil, fmt.Errorf("key speichern: %w", err)
 	}
 	log.Info("Neue persistente Identität erzeugt", zap.String("path", keyPath))
@@ -461,20 +463,37 @@ func (n *Node) Publish(ctx context.Context, topicName string, data []byte) error
 
 // Peers gibt eine Liste aktuell bekannter Peer-IDs zurück.
 // PeerCount: Zahl der verbundenen Peers (R983).
-func (n *Node) PeerCount() int {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	return len(n.peers)
-}
+func (n *Node) PeerCount() int { return len(n.Peers()) }
 
+// Peers liefert die gerade verbundenen Fundus-Peers. R989: Vorher standen hier
+// alle, die seit dem Start je gesehen wurden – auch längst getrennte. Jede
+// Runde (Chain-Abgleich, Netzsuche, Block-Verteilung) wartete dann auf Nodes,
+// die nicht mehr da waren.
 func (n *Node) Peers() []peer.ID {
 	n.mu.RLock()
-	defer n.mu.RUnlock()
-	ids := make([]peer.ID, 0, len(n.peers))
+	bekannt := make([]peer.ID, 0, len(n.peers))
 	for id := range n.peers {
-		ids = append(ids, id)
+		bekannt = append(bekannt, id)
+	}
+	n.mu.RUnlock()
+	ids := bekannt[:0]
+	for _, id := range bekannt {
+		if n.verbunden(id) {
+			ids = append(ids, id)
+		}
 	}
 	return ids
+}
+
+func (n *Node) verbunden(id peer.ID) bool {
+	if n.host == nil {
+		return true
+	}
+	switch n.host.Network().Connectedness(id) {
+	case network.Connected, network.Limited:
+		return true
+	}
+	return false
 }
 
 // PeerDetail beschreibt einen verbundenen Peer mit seinen bekannten Adressen.
@@ -488,12 +507,7 @@ type PeerDetail struct {
 // Adressen. Die IPv4 wird für einen möglichen Web-Link herausgezogen — sie ist
 // aber nur erreichbar, wenn der Peer im selben (nicht isolierten) Netz liegt.
 func (n *Node) PeersDetailed() []PeerDetail {
-	n.mu.RLock()
-	ids := make([]peer.ID, 0, len(n.peers))
-	for id := range n.peers {
-		ids = append(ids, id)
-	}
-	n.mu.RUnlock()
+	ids := n.Peers()
 
 	ps := n.host.Peerstore()
 	out := make([]PeerDetail, 0, len(ids))
@@ -623,15 +637,17 @@ func (n *Node) handleMessages(ctx context.Context, topicName string, sub *pubsub
 		handler, hasHandler := n.topicHandlers[topicName]
 		n.topicHandlersMu.RUnlock()
 
-		if hasHandler {
-			handler(msg.Data)
-			continue
-		}
-
-		// Standard: An Storage weitergeben zur Replikation
-		if err := n.store.HandleIncoming(topicName, msg.ReceivedFrom.String(), msg.Data); err != nil {
-			n.log.Warn("Store incoming failed", zap.Error(err))
-		}
+		n.sicherBeantworten(topicName, msg.ReceivedFrom.String(), msg.Data, func(von string, daten []byte) []byte {
+			if hasHandler {
+				handler(daten)
+				return nil
+			}
+			// Standard: An Storage weitergeben zur Replikation
+			if err := n.store.HandleIncoming(topicName, von, daten); err != nil {
+				n.log.Warn("Store incoming failed", zap.Error(err))
+			}
+			return nil
+		})
 	}
 }
 
@@ -735,9 +751,19 @@ func (n *Node) runReplication(ctx context.Context) {
 	}
 }
 
+// abgleichPause: so lange muss ein Peer still gewesen sein, damit er beim
+// Wiederkommen als neu gilt.
+const abgleichPause = 30 * time.Minute
+
 func (n *Node) trackPeer(id peer.ID) {
 	n.mu.Lock()
-	_, known := n.peers[id]
+	zuletzt, known := n.peers[id]
+	// R989: War der Peer länger still (getrennt), den Bestand erneut abgleichen.
+	// Vorher geschah das nur EINMAL je Laufzeit: Was während einer Trennung
+	// veröffentlicht wurde, kam bis zum nächsten Neustart nicht an.
+	if known && time.Since(zuletzt) > abgleichPause {
+		known = false
+	}
 	n.peers[id] = time.Now()
 	n.mu.Unlock()
 
@@ -825,7 +851,7 @@ func (n *Node) registerSyncResponder() {
 		if err != nil {
 			return []byte("")
 		}
-		n.log.Info("KeyDir-Request beantwortet", zap.String("to", peerID), zap.String("addr", addr[:10]+"…"))
+		n.log.Info("KeyDir-Request beantwortet", zap.String("to", peerID), zap.String("addr", kurzText(addr, 10)))
 		return out
 	})
 
@@ -875,7 +901,7 @@ func (n *Node) DeliverMessage(ctx context.Context, peerID, topicName string, pay
 	data := append([]byte(topicName+"\n"), payload...)
 	resp, derr := n.SendAndReceive(dctx, peerID, MsgDeliverProtocol, data)
 	if derr != nil {
-		n.log.Warn("DeliverMessage: Peer nicht erreichbar", zap.String("peer", peerID[:12]+"…"), zap.Error(derr))
+		n.log.Warn("DeliverMessage: Peer nicht erreichbar", zap.String("peer", kurzText(peerID, 12)), zap.Error(derr))
 		return false
 	}
 	return string(resp) == "OK"
@@ -985,29 +1011,56 @@ func (n *Node) RegisterProtocol(protocol string, handler func(peerID string, dat
 	n.host.SetStreamHandler(libp2pprotocol.ID(protocol), func(s network.Stream) {
 		defer s.Close()
 		peerID := s.Conn().RemotePeer().String()
+		// R989: Fristen auch auf der annehmenden Seite. Vorher konnte ein Peer
+		// Streams öffnen und offen lassen – jeder hielt Speicher fest.
+		_ = s.SetReadDeadline(time.Now().Add(streamFrist))
 
-		// Anfrage lesen (max 32 MB)
-		buf := make([]byte, 0, 4096)
-		tmp := make([]byte, 4096)
-		for {
-			nr, err := s.Read(tmp)
-			if nr > 0 {
-				buf = append(buf, tmp[:nr]...)
-			}
-			if err != nil {
-				break
-			}
-			if len(buf) > 32*1024*1024 {
-				break
-			}
+		buf, zuGross := anfrageLesen(s, maxAnfrage)
+		if zuGross {
+			_ = s.Reset()
+			return
 		}
-
-		// Handler aufrufen
-		response := handler(peerID, buf)
+		response := n.sicherBeantworten(protocol, peerID, buf, handler)
 		if len(response) > 0 {
-			s.Write(response)
+			_ = s.SetWriteDeadline(time.Now().Add(streamFrist))
+			_, _ = s.Write(response)
 		}
 	})
+}
+
+const (
+	maxAnfrage  = 32 * 1024 * 1024
+	streamFrist = 2 * time.Minute
+)
+
+// anfrageLesen liest bis zum Ende der Schreibseite, höchstens max Bytes.
+func anfrageLesen(r io.Reader, max int) (buf []byte, zuGross bool) {
+	buf = make([]byte, 0, 4096)
+	tmp := make([]byte, 32*1024)
+	for {
+		nr, err := r.Read(tmp)
+		buf = append(buf, tmp[:nr]...)
+		if len(buf) > max {
+			return nil, true
+		}
+		if err != nil {
+			return buf, false
+		}
+	}
+}
+
+// sicherBeantworten ruft den Beantworter auf und fängt einen Programmfehler
+// darin ab (R989). Die Beantworter laufen mit Daten fremder Nodes; ohne diese
+// Absicherung beendete eine einzige unpassende Anfrage den ganzen Node.
+func (n *Node) sicherBeantworten(was, peerID string, data []byte, h func(string, []byte) []byte) (antwort []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			antwort = nil
+			n.log.Error("Anfrage eines Nodes löste einen Programmfehler aus – abgefangen",
+				zap.String("protokoll", was), zap.String("peer", peerID), zap.Any("grund", r), zap.Stack("stelle"))
+		}
+	}()
+	return h(peerID, data)
 }
 
 // SendToPeer sendet Daten direkt an einen Peer (fire-and-forget).
@@ -1073,7 +1126,7 @@ func (n *Node) SendAndReceive(ctx context.Context, peerID string, protocol strin
 	}
 
 	if len(buf) == 0 {
-		return nil, fmt.Errorf("p2p: leere Antwort von %s", peerID[:8])
+		return nil, fmt.Errorf("p2p: leere Antwort von %s", kurzText(peerID, 8))
 	}
 	return buf, nil
 }
@@ -1561,4 +1614,11 @@ func (a *fundusRelayACL) AllowReserve(p peer.ID, _ multiaddr.Multiaddr) bool {
 // zugelassen – das Ziel nimmt ohnehin nur Fundus-Protokolle an.
 func (a *fundusRelayACL) AllowConnect(src peer.ID, _ multiaddr.Multiaddr, dest peer.ID) bool {
 	return a.fundusState(dest) == 1 && a.fundusState(src) != 0
+}
+
+func kurzText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }

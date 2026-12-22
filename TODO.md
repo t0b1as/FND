@@ -33,6 +33,30 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R989:** Durchsicht des ganzen Codes (go vet, staticcheck, errcheck, ineffassign, -race; gezielt gelesen: P2P-Eingänge, Chain, Dateispeicher, Abgleich). Belegt und behoben:
+  - Dateispeicher: Chunk-Kennung ungeprüft im Pfad (Schreiben außerhalb des Verzeichnisses), `store` ohne Hash-Prüfung, `delete` für jeden Peer, Absturz bei kurzer Kennung → `chunk_pruefung.go`.
+  - Astwahl: Block des anderen Nodes ungeprüft → erfundener Block löste Rückbau + Neustart aus. `PruefeKonkurrenzblock`, `RueckbauErlaubt` (höchstens 17.280 Blöcke, tiefer nur beim rein eigenen Ast).
+  - Abgleich nahm auch „NUR LOKAL"-Typen an (hinterlegte Wallet, Adressbuch, Partnerprofil, Zahlungen) → `netzTypen`.
+  - Tunnel v1: Pfad ohne „/" → beliebiger lokaler Dienst/fremde Adresse → `tunnelPfadGueltig`.
+  - Programmfehler in P2P-Beantwortern beendeten den Node → abgefangen; Fristen für Streams.
+  - Chunks/Listen/Schlüssel ohne fsync bzw. direkt überschrieben → Paket `dauerhaft`; beschädigte Chunks werden erkannt, entfernt und neu geholt.
+  - Chain: gescheiterter Block ließ den Zustand halb verändert zurück (`zustandZurueck`); SOL-Gutschrift seit dem letzten Abbild verhinderte den Start (`StartBruecke`).
+  - `Peers()` lieferte alle je gesehenen statt der verbundenen Nodes; Bestandsabgleich nur einmal je Laufzeit.
+  - nginx: CSS/JS gepackt (315 kB → 89 kB beim Erstaufruf).
+
+### Offene Punkte aus der Durchsicht R989 (nach Dringlichkeit)
+- [ ] **Verkaufsmeldung ohne Nachweis** (`listing-sold`): Jeder Node kann fremde Angebote als verkauft melden (Bestand 0) und Push auslösen. Kauf mit FND gegen Escrow auf der Chain prüfen; PayPal gegen die Bestellung beim Verkäufer.
+- [ ] **Chain wächst um 72 MB/Tag** (4,2 kB je leerem Block seit den ML-DSA-Unterschriften, vorher 14,5 MB) – rund 26 GB/Jahr je Node. Alte Unterschriften/Blöcke unterhalb eines Abbilds abwerfen oder leere Blöcke seltener.
+- [ ] `UpdatedAt` ist nicht mit unterschrieben: Eine alte, gültig signierte Fassung lässt sich mit neuem Datum wieder einspielen (alter Preis/Bestand).
+- [ ] Mempool: keine Grenze je Konto, kein Verfall – 10.000 Transaktionen ohne Guthaben blockieren ihn.
+- [ ] Swap-Anfragen reservieren Order-Teile ohne Gegenleistung (jeder Node, beliebig oft).
+- [ ] Push-/Anrufmeldungen von jedem Node an jedes Konto (nur gedrosselt).
+- [ ] Chain-Abgleich blockweise statt einzeln (ein Stream je Block); Validator-Set-Fenster zwischenspeichern (100 Blöcke werden je Import neu gelesen).
+- [ ] Bestandsabgleich nur mit Änderungen (heute alles, ab 32 MB bricht er ab).
+- [ ] Chunk-Übertragung ohne JSON/Base64 (heute ein Drittel mehr Daten, ein Mehrfaches an Speicher).
+- [ ] 56 Vollscans über Datensatztypen je Anfrage (Feed, Drive, Partner, Markt) → Zwischenspeicher wie bei Angeboten.
+- [ ] 52 unbenutzte Funktionen/Felder entfernen; 16 veraltete Tests anpassen.
+- [ ] go-ethereum 1.14.3 und gin 1.9.1 sind alt.
 - [x] **R988:** Diagnose: Adressen einordnen und einzeln untersuchen (Anlass: `curl/8.5.0` mit eingeschleustem VB-Code in der Adresszeile).
   - `diagnose_adresse.go`: 11 Angriffsmuster mit Erklärung (`diagMusterListe`), Einordnung je Adresse (`diagEinordnen`: Erfolg eines Angriffsversuchs / Passwort-Raten = rot; Schwachstellensuche abgewiesen, falscher Suchmaschinen-Name = gelb; du selbst, eigenes Netz, bestätigte Suchmaschine = grün), Rückwärtsauflösung mit Gegenprobe und 12 h Gedächtnis.
   - `GET /api/v1/admin/diagnose/adresse?ip=`: alle Anfragen der Adresse aus dem Protokoll (letzte 250), Muster mit Beispiel, Programme, Antworten.

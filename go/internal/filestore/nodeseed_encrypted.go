@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -81,7 +82,7 @@ func (fs *FileStore) writeEncryptedSeed(words []string, password string) error {
 	}
 	content := hex.EncodeToString(salt) + "\n" + hex.EncodeToString(ct) + "\n"
 	encPath := filepath.Join(fs.keyDir, nodeSeedEncFile)
-	if err := os.WriteFile(encPath, []byte(content), 0o600); err != nil {
+	if err := dauerhaft.Schreiben(encPath, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("filestore: node.seed.enc schreiben: %w", err)
 	}
 	// Klartext-Seed und alten Hex-Key entfernen — Wörter nur noch verschlüsselt.
@@ -171,7 +172,7 @@ func (fs *FileStore) DecryptSeedToPlaintext(password string) error {
 		return fmt.Errorf("filestore: kein KeyDir")
 	}
 	content := strings.Join(words, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join(fs.keyDir, nodeSeedFile), []byte(content), 0o600); err != nil {
+	if err := dauerhaft.Schreiben(filepath.Join(fs.keyDir, nodeSeedFile), []byte(content), 0o600); err != nil {
 		return fmt.Errorf("filestore: node.seed schreiben: %w", err)
 	}
 	_ = os.Remove(filepath.Join(fs.keyDir, nodeSeedEncFile))

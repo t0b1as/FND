@@ -13,6 +13,7 @@ package api
 // dem der Node-Wallet. Beim Stornieren/Erfüllen werden sie auch hier entfernt.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"crypto/rand"
 	"encoding/json"
 	"os"
@@ -49,7 +50,7 @@ func (sc *swapCoordinator) depositKey(keyPath string) ([]byte, error) {
 	if _, err := rand.Read(k); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(keyPath, k, 0o600); err != nil {
+	if err := dauerhaft.Schreiben(keyPath, k, 0o600); err != nil {
 		return nil, err
 	}
 	return k, nil
@@ -93,12 +94,9 @@ func (sc *swapCoordinator) saveDepositsLocked() {
 		sc.logWarn("Swap-Schlüssel: Verschlüsseln fehlgeschlagen", err)
 		return
 	}
-	tmp := dataPath + ".tmp"
-	if err := os.WriteFile(tmp, enc, 0o600); err != nil {
+	if err := dauerhaft.Schreiben(dataPath, enc, 0o600); err != nil { // R989
 		sc.logWarn("Swap-Schlüssel: Schreiben fehlgeschlagen", err)
-		return
 	}
-	_ = os.Rename(tmp, dataPath)
 }
 
 // loadDeposits stellt hinterlegte Schlüssel nach einem Neustart wieder her.

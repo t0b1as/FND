@@ -30,6 +30,7 @@
 package filestore
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -1263,7 +1264,7 @@ func (sm *ShareManager) save() {
 		return
 	}
 	path := filepath.Join(sm.dataDir, ShareMetaFile)
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	if err := dauerhaft.Schreiben(path, data, 0600); err != nil {
 		sm.log.Error("Share-Metadaten speichern fehlgeschlagen", zap.Error(err), zap.String("path", path))
 	} else {
 		sm.log.Info("Freigaben gespeichert", zap.Int("count", count), zap.String("path", path))

@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,7 +61,7 @@ func (rc *remoteConsumed) add(delta int64) {
 	if data, err := json.Marshal(struct {
 		Bytes int64 `json:"remote_consumed_bytes"`
 	}{rc.Bytes}); err == nil {
-		_ = os.WriteFile(rc.path, data, 0o640)
+		_ = dauerhaft.Schreiben(rc.path, data, 0o640) // R989
 	}
 }
 

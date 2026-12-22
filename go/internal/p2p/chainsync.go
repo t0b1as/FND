@@ -48,6 +48,9 @@ type ChainBridge interface {
 	HashOfBlockJSON(data []byte) ([32]byte, uint64, error)
 	BlockRoundAt(h uint64) (uint64, bool)
 	BlockInfoFromJSON(data []byte) (hash [32]byte, height, round, timestamp uint64, proposer string, err error)
+	// R989: Block eines anderen Nodes prüfen, bevor er über den Ast entscheidet.
+	PruefeKonkurrenzblock(data []byte, vorfahr uint64) error
+	RueckbauErlaubt(vorfahr uint64) error
 	// LearnValidators übernimmt von einem Peer empfangene Validator-Adressen als
 	// zusätzliche Quelle für die eigene Set-Ableitung.
 	LearnValidators(hexAddrs []string)
@@ -402,22 +405,23 @@ func (n *Node) peerBlockHash(ctx context.Context, peerID string, c ChainBridge, 
 	return hash, true
 }
 
-// peerBlockRound: Hash und Runde des Peer-Blocks auf Höhe h.
-func (n *Node) peerBlockRound(ctx context.Context, peerID string, c ChainBridge, h uint64) ([32]byte, uint64, bool) {
+// peerBlockRound: Hash und Runde des Peer-Blocks auf Höhe h, dazu der Block
+// selbst (zur Prüfung, R989).
+func (n *Node) peerBlockRound(ctx context.Context, peerID string, c ChainBridge, h uint64) ([32]byte, uint64, []byte, bool) {
 	req, _ := json.Marshal(chainSyncRequest{Kind: "block", Height: h})
 	raw, err := n.SendAndReceive(ctx, peerID, ChainSyncProtocol, req)
 	if err != nil {
-		return [32]byte{}, 0, false
+		return [32]byte{}, 0, nil, false
 	}
 	var resp chainSyncResponse
 	if json.Unmarshal(raw, &resp) != nil || resp.Error != "" || len(resp.Block) == 0 {
-		return [32]byte{}, 0, false
+		return [32]byte{}, 0, nil, false
 	}
 	hash, bh, round, _, _, err := c.BlockInfoFromJSON(resp.Block)
 	if err != nil || bh != h {
-		return [32]byte{}, 0, false
+		return [32]byte{}, 0, nil, false
 	}
-	return hash, round, true
+	return hash, round, resp.Block, true
 }
 
 func (n *Node) resolveFork(peerID string, c ChainBridge, peerHeight uint64) {
@@ -469,7 +473,7 @@ func (n *Node) resolveFork(peerID string, c ChainBridge, peerHeight uint64) {
 	k := ancestor + 1
 	ours, ok1 := c.BlockHashAt(k)
 	ourRound, ok3 := c.BlockRoundAt(k)
-	theirs, theirRound, ok2 := n.peerBlockRound(ctx, peerID, c, k)
+	theirs, theirRound, ihrBlock, ok2 := n.peerBlockRound(ctx, peerID, c, k)
 	if !ok1 || !ok2 || !ok3 {
 		return // einer der Äste endet am Vorfahren – kein echter Konflikt
 	}
@@ -487,7 +491,19 @@ func (n *Node) resolveFork(peerID string, c ChainBridge, peerHeight uint64) {
 		n.log.Info("Chain: " + msg)
 		return
 	}
-	// Wir liegen auf dem verlierenden Ast.
+	// Wir lägen auf dem verlierenden Ast – aber nur, wenn der andere Block echt
+	// ist (R989). Ohne diese Prüfung genügte ein erfundener Block.
+	if err := c.PruefeKonkurrenzblock(ihrBlock, ancestor); err != nil {
+		n.log.Warn("Chain: Astwechsel verweigert – Block des anderen Nodes ist nicht gültig",
+			zap.String("peer", peerID), zap.Uint64("hoehe", k), zap.Error(err))
+		return
+	}
+	if err := c.RueckbauErlaubt(ancestor); err != nil {
+		msg := fmt.Sprintf("Abzweigung ab Block %d: %v. Bitte von Hand prüfen", k, err)
+		setForkNote(msg)
+		n.log.Warn("Chain: " + msg)
+		return
+	}
 	forkMu.Lock()
 	if !forkLastSwitch.IsZero() && time.Since(forkLastSwitch) < 10*time.Minute {
 		forkMu.Unlock()

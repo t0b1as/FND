@@ -18,6 +18,7 @@ package api
 // Block-Produktion nicht.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"context"
 	"encoding/json"
 	"math/big"
@@ -88,11 +89,7 @@ func (pm *payoutManager) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := pm.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o640); err != nil {
-		return err
-	}
-	return os.Rename(tmp, pm.path)
+	return dauerhaft.Schreiben(pm.path, data, 0o640) // R989
 }
 
 func (pm *payoutManager) load() {

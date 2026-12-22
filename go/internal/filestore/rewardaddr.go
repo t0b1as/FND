@@ -12,6 +12,7 @@ package filestore
 //            FUNDUS_STORAGE_REWARD_ADDR > Node-Adresse.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func (fs *FileStore) SetRewardAddress(addr string) error {
 	p := filepath.Join(fs.keyDir, rewardAddrFile)
 	if addr == "" {
 		_ = os.Remove(p)
-	} else if err := os.WriteFile(p, []byte(addr+"\n"), 0o600); err != nil {
+	} else if err := dauerhaft.Schreiben(p, []byte(addr+"\n"), 0o600); err != nil {
 		return err
 	}
 	fs.applyRewardAddr()

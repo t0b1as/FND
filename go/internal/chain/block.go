@@ -204,14 +204,14 @@ func applyBlock(parent *BlockHeader, blk *Block, state *State, feeCollector Addr
 			state.erfassung = map[Address]*big.Int{}
 		}
 		if err := state.ApplyTransaction(tx, feeCollector, blk.Header.Proposer, blk.Header.Height); err != nil {
-			return nil, err
+			return nil, zustandAngefasst{err}
 		}
 		if messen {
 			buchungen = append(buchungen, state.erfassungAbschliessen(blk, i, tx)...)
 		}
 	}
 	if blk.Header.StateRoot != state.Root() {
-		return nil, errors.New("chain: state_root stimmt nicht nach Anwendung")
+		return nil, zustandAngefasst{errors.New("chain: state_root stimmt nicht nach Anwendung")}
 	}
 	return buchungen, nil
 }

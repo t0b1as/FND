@@ -12,6 +12,7 @@ package api
 // Seitenaufruf eines Browsers.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"encoding/json"
 	"math/big"
 	"net/http"
@@ -66,9 +67,7 @@ func (s *Server) kontenSchreiben() {
 	if err != nil {
 		return
 	}
-	tmp := s.kontenPfad() + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, s.kontenPfad())
+	if dauerhaft.Schreiben(s.kontenPfad(), b, 0o600) == nil { // R989
 	}
 }
 

@@ -7,6 +7,7 @@ package filestore
 // Dateiliste IMMER funktioniert, auch ohne eingerichtete Wallet.
 
 import (
+	"github.com/fundus/node/internal/dauerhaft"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -50,6 +51,8 @@ func NewLocalIndex(dataDir string) *LocalIndex {
 					li.entries[e.Hash] = e
 				}
 			}
+		} else if len(raw) > 0 {
+			dauerhaft.UnlesbarBeiseite(li.path) // R989: nicht mit leer überschreiben
 		}
 	}
 	return li
@@ -61,7 +64,7 @@ func (li *LocalIndex) persist() {
 		list = append(list, e)
 	}
 	if data, err := json.Marshal(list); err == nil {
-		_ = os.WriteFile(li.path, data, 0o640)
+		_ = dauerhaft.Schreiben(li.path, data, 0o640) // R989
 	}
 }
 

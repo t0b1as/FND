@@ -115,6 +115,7 @@ func NewBlockchain(dir string, proposer Address, genesis *Block, expectedGenesis
 	// Vorhandene Kette? → von Platte rekonstruieren.
 	if _, err := os.Stat(filepath.Join(dir, "meta.json")); err == nil {
 		if err := bc.load(); err != nil {
+			store.Close() // R989: Dateisperre freigeben
 			return nil, fmt.Errorf("chain: Laden fehlgeschlagen: %w", err)
 		}
 		// Geladener Genesis muss zum mitgelieferten passen (kein Untertausch auf Platte).
@@ -298,6 +299,10 @@ func (bc *Blockchain) Balance(a Address) string {
 	defer bc.mu.RUnlock()
 	return bc.state.Balance(a).String()
 }
+
+// StartBruecke ist die Brücken-Adresse für das Nachrechnen beim Start (R989).
+// Vor NewBlockchain setzen.
+var StartBruecke Address
 
 // SetBridgeAuthority setzt die Adresse, die als einzige SOL-Credits einreichen
 // darf (SOL→FND-Brücke). Muss auf allen Nodes identisch gesetzt sein.
@@ -702,6 +707,7 @@ func (bc *Blockchain) ProduceBlockRound(txs []*Transaction, timestamp, round uin
 	}
 
 	if err := bc.persistBlock(blk); err != nil {
+		bc.zustandZurueck() // R989
 		return nil, err
 	}
 	bc.head = &blk.Header
@@ -888,6 +894,16 @@ func (bc *Blockchain) load() error {
 				snapH, m.Height-snapH)
 		}
 	}
+
+	// R989: Die Brücken-Adresse muss VOR dem Nachrechnen feststehen. Sie wurde
+	// erst nach dem Laden gesetzt; lag eine SOL-Gutschrift in den Blöcken seit
+	// dem letzten Abbild, lehnte der Node seinen eigenen Bestand ab und lief
+	// ohne Chain.
+	bruecke := StartBruecke
+	if bc.state != nil && bc.state.bridgeAuthority != (Address{}) {
+		bruecke = bc.state.bridgeAuthority
+	}
+	st.SetBridgeAuthority(bruecke)
 
 	// Alle Folgeblöcke ab..height anwenden.
 	for h := ab; h <= m.Height; h++ {
