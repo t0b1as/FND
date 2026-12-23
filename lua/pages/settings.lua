@@ -2252,7 +2252,7 @@ docker run -d --name searxng -p 8080:8080 --restart always -v C:\searxng:/etc/se
       kachel(j.speicher_mb >= 0 ? j.speicher_mb + ' MB' : '–', 'Speicher frei' + (j.gesamt_mb ? ' von ' + j.gesamt_mb + ' MB' : ''),
         j.speicher_mb >= 0 && (j.speicher_mb < 150 || (j.gesamt_mb && j.speicher_mb * 100 < j.gesamt_mb * 12)) ? 'rot' : (j.gesamt_mb && j.speicher_mb * 100 < j.gesamt_mb * 25 ? 'gelb' : '')) +
       kachel(j.swap_gesamt_mb ? j.swap_mb + ' von ' + j.swap_gesamt_mb + ' MB' : 'keiner', 'Auslagerungsspeicher', j.swap_gesamt_mb ? '' : 'gelb') +
-      kachel(j.node_mb >= 0 ? j.node_mb + ' MB' : '–', 'Speicher des Nodes' + (d.go_marke_mb ? ' (Marke ' + d.go_marke_mb + ' MB)' : '')) +
+      kachel(j.node_mb >= 0 ? j.node_mb + ' MB' : '–', 'Speicher des Nodes' + (d.go_marke_mb ? ' (Marke ' + d.go_marke_mb + ' MB)' : '') + (j.node_datei_mb ? ' + ' + j.node_datei_mb + ' MB Dateipuffer' : '')) +
       (j.bremse_mb ? kachel(j.dienst_mb + ' von ' + j.bremse_mb + ' MB', 'dem Dienst angerechnet / Bremse' + (j.grenze_mb ? ' · Ende bei ' + j.grenze_mb + ' MB' : ''),
         j.dienst_mb * 100 >= j.bremse_mb * 92 ? 'rot' : (j.dienst_mb * 100 >= j.bremse_mb * 80 ? 'gelb' : '')) +
         kachel(j.gebremst + ' / ' + j.beendet, 'gebremst / beendet', j.beendet ? 'rot' : (j.gebremst ? 'gelb' : '')) : '') +

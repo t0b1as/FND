@@ -50,6 +50,7 @@ var (
 	wacheAktuell []wacheBefund
 	wacheDaten   = wacheStand{Namen: map[string]string{}, Offen: map[string]wacheOffen{}}
 	wacheEinmal  sync.Once
+	wacheWo      map[string]string // Validator → Peer-ID, nur wer in dieser Runde geantwortet hat (R996)
 )
 
 func dauerText(sek int64) string {
@@ -81,7 +82,7 @@ func wacheChain(b chain.Beteiligung, wer func(chain.Address) string, jetzt int64
 	}
 	if selbst && b.Bloecke[b.Selbst] == b.Anzahl {
 		return []wacheBefund{{Art: "allein", Titel: "Node baut allein weiter",
-			Text:   fmt.Sprintf("Seit mindestens %s baut nur dieser Node Blöcke (von %d Validatoren). Er erreicht die anderen nicht. Finden sie wieder zusammen, wird sein Teil der Chain womöglich verworfen – bis dahin besser nichts zahlen. Netzwerk und WLAN prüfen.", dauerText(b.SeitSek), len(b.Validatoren)),
+			Text:   fmt.Sprintf("Seit mindestens %s baut nur dieser Node Blöcke (von %d Validatoren). Er erreicht die anderen nicht oder liegt auf einer eigenen Chain. Finden sie wieder zusammen, wird sein Teil der Chain womöglich verworfen – bis dahin besser nichts zahlen. Netzwerk und WLAN prüfen.", dauerText(b.SeitSek), len(b.Validatoren)),
 			Melden: true}}
 	}
 	// Damit nicht jeder Node dasselbe meldet: nur der aktive Validator mit der
@@ -130,6 +131,14 @@ func (s *Server) wacheStarten() {
 				wacheDaten = d
 			}
 		}
+		// Reste abgebrochener Druckaufträge: Nach einem Neustart kennt sie niemand mehr (R996).
+		if l, _ := filepath.Glob(filepath.Join(s.cfg.DataDir, "druck-*")); len(l) > 0 {
+			for _, d := range l {
+				if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+					_ = os.RemoveAll(d)
+				}
+			}
+		}
 		go func() {
 			time.Sleep(3 * time.Minute) // erst verbinden und aufholen lassen
 			for {
@@ -158,6 +167,24 @@ func (s *Server) wacheRunde() {
 			}
 			l = wacheChain(b, s.wacheName, time.Now().Unix())
 			for i := range l {
+				if art := strings.TrimPrefix(l[i].Art, "fehlt-"); art != l[i].Art {
+					wacheMu.Lock()
+					pid := wacheWo[strings.ToLower(art)]
+					wacheMu.Unlock()
+					if pid == "" {
+						continue
+					}
+					var hoehe uint64
+					var anders, bekannt bool
+					if p, ok := interface{}(s.node).(interface {
+						PeerAst(string) (uint64, bool, bool)
+					}); ok {
+						hoehe, anders, bekannt = p.PeerAst(pid)
+					}
+					adr, _ := chain.AddressFromHex(art)
+					l[i] = wacheErreichbar(l[i], s.wacheName(adr), hoehe, anders, bekannt, s.chain.Height())
+					continue
+				}
 				if !strings.HasPrefix(l[i].Art, "fehlt-") { // betrifft diesen Pi: dazusagen, welcher es ist
 					l[i].Titel += " (" + name + ")"
 				}
@@ -262,6 +289,12 @@ func (s *Server) wacheNamenLernen() {
 		wacheMu.Unlock()
 	}
 	merken(s.buildNodeInfo())
+	wo := map[string]string{}
+	defer func() {
+		wacheMu.Lock()
+		wacheWo = wo
+		wacheMu.Unlock()
+	}()
 	if s.node == nil {
 		return
 	}
@@ -272,8 +305,28 @@ func (s *Server) wacheNamenLernen() {
 		var ni nodeInfo
 		if err == nil && json.Unmarshal(raw, &ni) == nil {
 			merken(ni)
+			if ni.Validator != "" {
+				wo[strings.ToLower(ni.Validator)] = p.String()
+			}
 		}
 	}
+}
+
+// wacheErreichbar ergänzt einen Befund „Validator fehlt“, wenn der Node in
+// Wahrheit online ist: Dann liegt es nicht am Strom oder Netz (R996).
+func wacheErreichbar(b wacheBefund, name string, hoehe uint64, anders, bekannt bool, eigene uint64) wacheBefund {
+	switch {
+	case bekannt && anders:
+		b.Titel = "Eigene Chain: " + name
+		b.Text = fmt.Sprintf("%s ist online, baut aber auf einer eigenen Chain (Höhe %d, hier %d). Zahlungen dort gelten im übrigen Netz nicht. Ab R996 schließt er sich von selbst wieder an – aktuelle Fassung aufspielen.", name, hoehe, eigene)
+	case bekannt && hoehe+20 < eigene:
+		b.Titel = "Validator holt auf: " + name
+		b.Text = fmt.Sprintf("%s ist online und lädt fehlende Blöcke nach (Höhe %d von %d). Er baut wieder mit, sobald er fertig ist.", name, hoehe, eigene)
+	default:
+		b.Titel = "Validator baut nicht: " + name
+		b.Text = name + " ist online, baut aber keine Blöcke. Dort die Diagnoseseite prüfen."
+	}
+	return b
 }
 
 // wacheHinweise: laufende Vorfälle für die Diagnoseseite.

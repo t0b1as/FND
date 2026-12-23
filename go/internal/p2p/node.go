@@ -701,7 +701,7 @@ func (n *Node) discoverPeers(ctx context.Context) {
 			// R987: Die Suche läuft in einer eigenen Schleife und hält nichts
 			// auf; über das Internet dauert sie regelmäßig länger als eine
 			// Sekunde. Warnung erst, wenn sie wirklich hängt.
-			if d := time.Since(discStart); d > 20*time.Second {
+			if d := time.Since(discStart); d > 2*time.Minute { // R996
 				n.log.Warn("Peer-Discovery langsam", zap.Duration("dauer", d), zap.Int("peers_versucht", connCount))
 			}
 		}

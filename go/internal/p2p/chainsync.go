@@ -52,6 +52,9 @@ type ChainBridge interface {
 	PruefeKonkurrenzblock(data []byte, vorfahr uint64) error
 	RueckbauErlaubt(vorfahr uint64) error
 	VollAb() uint64 // R990
+	// R996: Welchen Ast trägt das Netz?
+	EigenerAstGetragen(vorfahr uint64) bool
+	FremderAstGetragen(ende [][]byte, vorfahr uint64) error
 	// LearnValidators übernimmt von einem Peer empfangene Validator-Adressen als
 	// zusätzliche Quelle für die eigene Set-Ableitung.
 	LearnValidators(hexAddrs []string)
@@ -266,6 +269,10 @@ func (n *Node) SyncChainFromPeer(peerID string) {
 			zap.String("peer", shortPeer(peerID)), zap.Uint64("voll_ab", ab))
 		return
 	}
+	// R996: Das Nachladen hatte sich 60 s mit den Anfragen davor geteilt und fing
+	// danach erst mit dem nächsten Abgleich wieder an.
+	ctx, fertig := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer fertig()
 	imported := 0
 	for h := c.Height() + 1; h <= head.Height; {
 		bloecke, err := n.blockPaket(ctx, peerID, h, head.Height)
@@ -468,6 +475,36 @@ func (n *Node) peerBlockRound(ctx context.Context, peerID string, c ChainBridge,
 	return hash, round, resp.Block, true
 }
 
+const chainAstBeweis = 60 // = chain.AstBeweis (kein Import wegen Zyklus)
+
+// astBeleg holt das Ende des anderen Astes und lässt es prüfen (R996).
+func (n *Node) astBeleg(ctx context.Context, peerID string, c ChainBridge, vorfahr, hoehe uint64) error {
+	var ende [][]byte
+	for h := hoehe - chainAstBeweis + 1; h <= hoehe; {
+		l, err := n.blockPaket(ctx, peerID, h, hoehe)
+		if err != nil {
+			return err
+		}
+		if len(l) == 0 {
+			return fmt.Errorf("Block %d fehlt", h)
+		}
+		for _, b := range l {
+			ende = append(ende, b)
+			h++
+		}
+	}
+	return c.FremderAstGetragen(ende, vorfahr)
+}
+
+// PeerAst: zuletzt gemeldete Höhe eines Peers und ob er auf einem anderen Ast
+// liegt (R996, für die Wache).
+func (n *Node) PeerAst(peerID string) (hoehe uint64, anders, bekannt bool) {
+	peerHeadsMu.Lock()
+	defer peerHeadsMu.Unlock()
+	h, ok := peerHeads[peerID]
+	return h.height, h.fork, ok && time.Since(h.at) < 15*time.Minute
+}
+
 func (n *Node) resolveFork(peerID string, c ChainBridge, peerHeight uint64) {
 	forkMu.Lock()
 	if t, ok := forkLastPeer[peerID]; ok && time.Since(t) < 5*time.Minute {
@@ -528,6 +565,17 @@ func (n *Node) resolveFork(peerID string, c ChainBridge, peerHeight uint64) {
 	why := "kleinerer Hash"
 	if ourRound != theirRound {
 		why = fmt.Sprintf("Runde %d vor Runde %d", minU(ourRound, theirRound), maxU(ourRound, theirRound))
+	}
+	// R996: Nach langer Trennung zählt, an welchem Ast mehrere Validatoren bauen.
+	if unser := c.Height(); unser >= ancestor+chainAstBeweis && peerHeight >= ancestor+chainAstBeweis {
+		eigen := c.EigenerAstGetragen(ancestor)
+		fremd := n.astBeleg(ctx, peerID, c, ancestor, peerHeight)
+		switch {
+		case eigen && fremd != nil:
+			weWin, why = true, "hier bauen mehrere Validatoren, dort nicht nachweisbar"
+		case !eigen && fremd == nil:
+			weWin, why = false, "dort bauen mehrere Validatoren, hier nur einer"
+		}
 	}
 	if weWin {
 		msg := fmt.Sprintf("Abzweigung ab Block %d erkannt – eigener Ast gilt (%s); Peer %s wechselt", k, why, shortPeer(peerID))

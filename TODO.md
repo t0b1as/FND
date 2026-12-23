@@ -33,6 +33,13 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R996:** Dauerhafte Spaltung der Chain nach langer Trennung (.25 baute seit Block 1.022.833 allein).
+  - `chain/astmehrheit.go`: Ab 60 Blöcken je Ast gewinnt der, an dem nachweislich mehrere Validatoren bauen; sonst wie bisher erster abweichender Block. Beleg = letzte 60 Blöcke, verkettet, unterschrieben, frisch.
+  - Transaktionen eines verworfenen Astes landen in `verworfene-tx-*.json`.
+  - Nachladen: eigene Frist 15 min statt Rest von 60 s.
+  - Wache unterscheidet „fehlt“, „eigene Chain“, „holt auf“, „baut nicht“.
+  - Diagnose: Speicher des Nodes ohne eingeblendete Dateien (Chain-Datenbank zählte mit).
+  - Sicherung ohne Flugdaten, KI-Bilder und Druckreste.
 - [x] **R995:** Weniger Lesen und Rechnen je Seitenaufruf.
   - `storage/abgeleitet.go`: `Abgeleitet` (aufbereiteter Bestand bis zur nächsten Änderung), `ListAb`/`ListLetzte`/`Pfade` (nur Ausschnitte), `ListPrefix` liest nur noch den Bereich.
   - `api/pruefmerker.go`: Unterschriften nur einmal prüfen (Feed, Bewertungen, Zählerablesungen).

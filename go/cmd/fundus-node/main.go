@@ -770,6 +770,12 @@ func main() {
 				p2p.SetForkLoseHandler(func(reason string, ancestor uint64) {
 					// Bevorzugt: nur bis zum gemeinsamen Vorfahren zurückbauen –
 					// der gemeinsame Teil bleibt, nachgeladen wird nur der Rest.
+					if txs := bc.TransaktionenAb(ancestor); len(txs) > 0 { // R996: nichts still verwerfen
+						datei := filepath.Join(cfg.DataDir, "verworfene-tx-"+time.Now().Format("20060102-150405")+".json")
+						if b, err := json.Marshal(txs); err == nil && os.WriteFile(datei, b, 0o600) == nil {
+							log.Warn("Chain: Transaktionen des verworfenen Astes abgelegt", zap.Int("anzahl", len(txs)), zap.String("datei", datei))
+						}
+					}
 					if err := bc.RewindTo(ancestor); err == nil {
 						log.Warn("Chain: Astwechsel – Rückbau bis zum gemeinsamen Vorfahren, Neustart", zap.String("grund", reason), zap.Uint64("vorfahr", ancestor))
 						astwechselVermerken(cfg.DataDir, reason) // R983

@@ -109,6 +109,11 @@ func backupSkip(name string, isDir bool) bool {
 		"chain-move.pending", "restore-staging", "restore.pending", "restored-etc":
 		return true
 	}
+	// R996: Große Bestände ohne Schlüssel- oder Geldbezug. Mit ihnen lag die
+	// Sicherung am 71er über der Grenze und fiel ganz aus.
+	if name == "flugdaten" || name == "ki-bilder" || strings.HasPrefix(name, "druck-") {
+		return true
+	}
 	if strings.HasPrefix(name, "chain.") || strings.HasSuffix(name, ".tmp") {
 		return true
 	}

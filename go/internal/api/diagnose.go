@@ -52,7 +52,8 @@ type diagProbe struct {
 	Last       float64 `json:"last"`        // Load (1 min)
 	SpeicherMB int     `json:"speicher_mb"` // frei verfügbar (MemAvailable)
 	SwapMB     int     `json:"swap_mb"`     // belegter Auslagerungsspeicher
-	NodeMB     int     `json:"node_mb"`     // Arbeitsspeicher des Node-Prozesses (RSS)
+	NodeMB     int     `json:"node_mb"`     // Arbeitsspeicher des Node-Prozesses, ohne eingeblendete Dateien (R996)
+	NodeDateiMB int    `json:"node_datei_mb,omitempty"` // eingeblendete Dateien, vor allem die Chain
 	Goroutinen int     `json:"goroutinen"`
 	Dateien    int     `json:"dateien"` // offene Dateien/Verbindungen des Nodes
 	TempC      float64 `json:"temp_c"`
@@ -99,6 +100,11 @@ func diagProzesse(n int) []diagProz {
 			} else if strings.HasPrefix(z, "VmRSS:") {
 				if f := strings.Fields(z[6:]); len(f) > 0 {
 					kb, _ = strconv.Atoi(f[0])
+				}
+			} else if strings.HasPrefix(z, "RssFile:") { // R996: eingeblendete Dateien gibt der Kernel jederzeit frei
+				if f := strings.Fields(z[8:]); len(f) > 0 {
+					n, _ := strconv.Atoi(f[0])
+					kb -= n
 				}
 				break
 			}
@@ -211,6 +217,13 @@ func (s *Server) diagMessen() diagProbe {
 		p.Gebremst, p.Beendet = e["high"], e["oom_kill"]
 	}
 	if n := diagZahl("/proc/self/status", "VmRSS"); n >= 0 {
+		// R996: ohne eingeblendete Dateien. Die Chain-Datenbank liegt als Datei
+		// im Adressraum; was davon gelesen wurde, zählte als Verbrauch, obwohl
+		// der Kernel es bei Bedarf sofort freigibt.
+		if f := diagZahl("/proc/self/status", "RssFile"); f > 0 {
+			p.NodeDateiMB = f / 1024
+			n -= f
+		}
 		p.NodeMB = n / 1024
 	}
 	if d, err := os.ReadDir("/proc/self/fd"); err == nil {
