@@ -335,6 +335,7 @@ func (s *Server) WithChain(bc *chain.Blockchain, mp *chain.Mempool) *Server {
 // Run startet den HTTP-Server auf der konfigurierten Adresse (blockierend).
 func (s *Server) Run() error {
 	s.diagnoseStarten() // R979
+	s.wacheStarten() // R994
 	s.safeGo("stand-nachtragen", func() { s.standNachtragen(time.Minute, 200*time.Millisecond) }) // R991
 	return s.srv.ListenAndServe()
 }
@@ -561,7 +562,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R993"
+const NodeRevision = "R995"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).

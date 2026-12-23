@@ -75,6 +75,7 @@ const (
 
 // Node ist der Kern des P2P-Netzwerks.
 type Node struct {
+	pflege verbindungsPflege // R994
 	abgleichMu sync.Mutex // R991: ein Bestandsabgleich zugleich
 	nachladen sync.Mutex // R990: höchstens ein Chain-Nachladen zugleich
 	host   host.Host
@@ -1449,83 +1450,6 @@ func (n *Node) fundusRelayCandidates() []peer.AddrInfo {
 		}
 	}
 	return out
-}
-
-// connectionKeeper wählt bekannte, aber getrennte Fundus-Nodes regelmäßig neu
-// an (mit Backoff 1 min → 30 min). Fehlen die Adressen (libp2p vergisst sie
-// nach der Trennung), werden sie über die DHT neu gesucht – inklusive Relay-
-// Adressen (/p2p-circuit). Kommt die Verbindung über einen Relay zustande,
-// startet libp2p automatisch das koordinierte Hole Punching (DCUtR) und
-// wechselt bei Erfolg auf die direkte Verbindung.
-func (n *Node) connectionKeeper(ctx context.Context) {
-	type backoff struct {
-		next time.Time
-		wait time.Duration
-	}
-	bo := map[peer.ID]*backoff{}
-	sem := make(chan struct{}, 4) // höchstens 4 Wählversuche gleichzeitig
-	t := time.NewTicker(45 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		n.mu.RLock()
-		cands := make([]peer.ID, 0, len(n.peers))
-		for pid, seen := range n.peers {
-			if time.Since(seen) < 7*24*time.Hour {
-				cands = append(cands, pid)
-			}
-		}
-		n.mu.RUnlock()
-
-		now := time.Now()
-		for _, pid := range cands {
-			if pid == n.host.ID() || n.host.Network().Connectedness(pid) == network.Connected {
-				delete(bo, pid)
-				continue
-			}
-			if !n.isFundusPeer(pid) {
-				continue
-			}
-			b := bo[pid]
-			if b == nil {
-				b = &backoff{wait: time.Minute}
-				bo[pid] = b
-			}
-			if now.Before(b.next) {
-				continue
-			}
-			b.next = now.Add(b.wait)
-			if b.wait < 30*time.Minute {
-				b.wait *= 2
-			}
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			go func(pid peer.ID) {
-				defer func() { <-sem }()
-				cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				defer cancel()
-				ai := n.host.Peerstore().PeerInfo(pid)
-				if len(ai.Addrs) == 0 && n.dht != nil {
-					if found, err := n.dht.FindPeer(cctx, pid); err == nil {
-						ai = found
-					}
-				}
-				if len(ai.Addrs) == 0 {
-					return
-				}
-				if err := n.host.Connect(cctx, ai); err == nil {
-					n.log.Info("NAT-Brücke: Verbindung wiederhergestellt", zap.String("peer", pid.String()))
-				}
-			}(pid)
-		}
-	}
 }
 
 // ── Relay-Zugangsregel: nur Fundus-Nodes ────────────────────────────────────

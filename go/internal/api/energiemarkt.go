@@ -257,8 +257,13 @@ func (s *Server) marktVeroeffentlichen(rec *storage.Record) {
 
 // eigeneViertel: gültige, handelbare Viertelstunden dieses Nodes im Fenster.
 func (s *Server) eigeneViertel() []viertelWert {
-	alle, _ := s.store.List(storage.RecordViertelstunde)
+	// R995: nur das Handelsfenster lesen. Bis R994 ging das jede Minute durch
+	// alle Viertelstunden der letzten 13 Monate.
 	grenze := time.Now().Add(-marktFenster).Unix()
+	var alle []*storage.Record
+	for _, p := range s.store.Pfade(storage.RecordViertelstunde) {
+		alle = append(alle, s.store.ListAb(storage.RecordViertelstunde, p, fmt.Sprintf("%012d", grenze))...)
+	}
 	var out []viertelWert
 	for _, r := range alle {
 		w, ok := viertelAusRecord(r)

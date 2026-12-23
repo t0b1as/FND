@@ -14,6 +14,7 @@ import (
 	datastore "github.com/ipfs/go-datastore"
 	"github.com/ipfs/go-datastore/query"
 	leveldb "github.com/ipfs/go-ds-leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"go.uber.org/zap"
 )
@@ -122,6 +123,7 @@ func (r *Record) Marshal() ([]byte, error) {
 
 // Store verwaltet lokale Daten und Peer-Replikate.
 type Store struct {
+	abgeleitet abgeleitetSpeicher // R995
 	db   datastore.Batching
 	log  *zap.Logger
 
@@ -271,6 +273,7 @@ func (s *Store) ablegen(r *Record, datumBehalten bool) error {
 	if err := s.db.Put(context.Background(), key, raw); err != nil {
 		return err
 	}
+	s.typGeaendert(r.Type)
 	s.updateIndex(r, prev)
 	s.updateInvIndex(r, prev)
 	return nil
@@ -334,6 +337,7 @@ func (s *Store) TypSchrittweiseLeeren(recordType RecordType, max int) (int, erro
 			n++
 		}
 	}
+	s.typGeaendert(recordType)
 	return n, nil
 }
 
@@ -357,17 +361,24 @@ func (s *Store) ListUnterPfad(recordType RecordType, segment string) ([]*Record,
 }
 
 func (s *Store) ListPrefix(recordType RecordType, idPrefix string) ([]*Record, error) {
-	// R813: Das Präfix NICHT an die Datenbank weiterreichen.
+	// R813: Das Präfix NICHT an die Datenspeicher-Schicht weiterreichen – sie
+	// legt es als PFAD aus und hängt einen Schrägstrich an.
 	//
-	// go-ds-leveldb legt ein Abfragepräfix als PFAD aus und hängt einen
-	// Schrägstrich an: "/mailbox/mailbox:0xab:" suchte nach
-	// "/mailbox/mailbox:0xab:/…". Keine Kennung enthält dort einen
-	// Schrägstrich – die Suche fand deshalb NIE etwas. Betroffen waren das
-	// Messenger-Postfach (Abholung), der Verlaufsabgleich und die Reaktionen
-	// im Feed (Likes, Kommentare, Löschmarken).
-	//
-	// Abgefragt wird jetzt der Datensatztyp – das ist ein echter Pfad – und das
-	// Kennungspräfix hier verglichen.
+	// R995: Stattdessen direkt in der sortierten Datenbank den Bereich lesen.
+	// Bis R994 wurde dafür der ganze Typ durchgegangen: Eine Postfach-Abfrage
+	// las die Postfächer ALLER Nutzer.
+	if l, ok := s.db.(*leveldb.Datastore); ok {
+		it := l.DB.NewIterator(util.BytesPrefix([]byte("/"+string(recordType)+"/"+idPrefix)), nil)
+		defer it.Release()
+		var out []*Record
+		for it.Next() {
+			var r Record
+			if json.Unmarshal(it.Value(), &r) == nil {
+				out = append(out, &r)
+			}
+		}
+		return out, it.Error()
+	}
 	typPfad := "/" + string(recordType)
 	results, err := s.db.Query(context.Background(), query.Query{Prefix: typPfad})
 	if err != nil {
@@ -376,17 +387,13 @@ func (s *Store) ListPrefix(recordType RecordType, idPrefix string) ([]*Record, e
 	defer results.Close()
 	var out []*Record
 	for result := range results.Next() {
-		if result.Error != nil {
-			continue
-		}
-		if !strings.HasPrefix(strings.TrimPrefix(result.Key, typPfad+"/"), idPrefix) {
+		if result.Error != nil || !strings.HasPrefix(strings.TrimPrefix(result.Key, typPfad+"/"), idPrefix) {
 			continue
 		}
 		var r Record
-		if err := json.Unmarshal(result.Value, &r); err != nil {
-			continue
+		if json.Unmarshal(result.Value, &r) == nil {
+			out = append(out, &r)
 		}
-		out = append(out, &r)
 	}
 	return out, nil
 }
@@ -474,6 +481,7 @@ func (s *Store) HardDelete(recordType RecordType, id string) error {
 	if err := s.db.Delete(context.Background(), datastoreKey(recordType, id)); err != nil {
 		return err
 	}
+	s.typGeaendert(recordType)
 	if prev != nil && prev.DeletedAt == nil {
 		weg := *prev
 		jetzt := time.Now().UTC()

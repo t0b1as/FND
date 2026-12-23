@@ -33,6 +33,16 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R995:** Weniger Lesen und Rechnen je Seitenaufruf.
+  - `storage/abgeleitet.go`: `Abgeleitet` (aufbereiteter Bestand bis zur nächsten Änderung), `ListAb`/`ListLetzte`/`Pfade` (nur Ausschnitte), `ListPrefix` liest nur noch den Bereich.
+  - `api/pruefmerker.go`: Unterschriften nur einmal prüfen (Feed, Bewertungen, Zählerablesungen).
+  - Feed, Fahrerkarte, Preisschätzung, Bewertungen, Postfach, Energiemarkt umgestellt. Partner: nur Umwandlung, bleibt.
+  - Offen (Sicherheit): Fahrerbewertungen (`kind=drive`) sind nur vom Node, nicht vom Bewertenden unterschrieben – ein fremder Node kann welche erfinden. Braucht Unterschrift des Bewertenden und Bezug zu einer beidseitig bestätigten Fahrt.
+  - Offen: cgroup_disable=memory auf den Pis (Freischalten braucht cmdline.txt + Neustart, erst nach Netzteiltausch).
+- [x] **R994:** Wiederverbinden und Wache.
+  - `p2p/verbindungspflege.go`: libp2p vergisst Protokolle/Adressen eine Minute nach der Trennung, der alte Pfleger wählte danach nie wieder an. Node merkt sich Fundus-Nodes selbst (`bekannte-nodes.json`, 30 Tage).
+  - `api/wache.go`: Meldung bei fehlendem Validator, Alleinbau, Stillstand, Unterspannung (Diagnoseseite + Push an den Betreiber).
+  - Offen: Zwischenspeicher Feed/Drive/Partner/Energiemarkt; cgroup_disable=memory auf den Pis.
 - [x] **R993:** Neuaufbau der Chain in Minuten statt Stunden (Ausfall .39 am 23.12.).
   - Ursache: .39 war rund 43 h abgeschnitten, Rückbau auf Block 1.130.900 – alle Abbilder lagen darüber, Nachrechnen ab Block 1 mit voller Wurzel je Block.
   - Beim Nachrechnen eigener Blöcke Wurzel nur alle 10.000 Blöcke und am Ende (`blockNachrechnen`, `WurzelAbstand`); Zwischenabbilder; Abbilder verworfener Äste werden entfernt.

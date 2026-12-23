@@ -269,7 +269,8 @@ func feedBeitragEcht(rec *storage.Record) bool {
 	if fid == "" || pub == "" || sig == "" {
 		return false
 	}
-	return identity.Verify(feedBeitragSignaturtext(rec.ID, fid, zahl64(d["ts"]), sicht, nutzlast), sig, fid, pub)
+	text := feedBeitragSignaturtext(rec.ID, fid, zahl64(d["ts"]), sicht, nutzlast)
+	return geprueft.frage(func() bool { return identity.Verify(text, sig, fid, pub) }, "ident", string(text), sig, fid, pub)
 }
 
 func feedReaktionEcht(rec *storage.Record) bool {
@@ -284,7 +285,8 @@ func feedReaktionEcht(rec *storage.Record) bool {
 	if fid == "" || pub == "" || sig == "" {
 		return false
 	}
-	return identity.Verify(feedReaktionSignaturtext(art, beitrag, ziel, fid, zahl64(d["ts"]), nutzlast), sig, fid, pub)
+	text := feedReaktionSignaturtext(art, beitrag, ziel, fid, zahl64(d["ts"]), nutzlast)
+	return geprueft.frage(func() bool { return identity.Verify(text, sig, fid, pub) }, "ident", string(text), sig, fid, pub)
 }
 
 // ── Speichern und verteilen ──────────────────────────────────────────────────
@@ -461,9 +463,15 @@ func (s *Server) feedReaktionenVon(beitragID string) []*storage.Record {
 
 // feedReaktionenIndex liest ALLE Reaktionen einmal und ordnet sie den
 // Beiträgen zu – für die Feed-Liste günstiger als je Beitrag eine Suche.
+// Das Ergebnis teilen sich alle Aufrufer: nur lesen (R995).
 func (s *Server) feedReaktionenIndex() map[string][]*storage.Record {
+	v, _ := s.store.Abgeleitet(storage.RecordPostReact, "je-beitrag", feedReaktionenOrdnen)
+	idx, _ := v.(map[string][]*storage.Record)
+	return idx
+}
+
+func feedReaktionenOrdnen(alle []*storage.Record) any {
 	idx := map[string][]*storage.Record{}
-	alle, _ := s.store.List(storage.RecordPostReact)
 	for _, x := range alle {
 		if x == nil || x.DeletedAt != nil || x.Data == nil {
 			continue
@@ -694,6 +702,22 @@ func (s *Server) feedAutorInfo(fid string) gin.H {
 		"avatar": "/api/v1/identity/avatar/" + fid}
 }
 
+// feedBeitraege: alle Beiträge, neueste zuerst. Gemeinsam genutzt: nur lesen (R995).
+func (s *Server) feedBeitraege() ([]*storage.Record, error) {
+	v, err := s.store.Abgeleitet(storage.RecordPost, "neueste", func(l []*storage.Record) any {
+		aus := make([]*storage.Record, 0, len(l))
+		for _, r := range l {
+			if r != nil && r.DeletedAt == nil && r.Data != nil {
+				aus = append(aus, r)
+			}
+		}
+		sort.SliceStable(aus, func(i, j int) bool { return zahl64(aus[i].Data["ts"]) > zahl64(aus[j].Data["ts"]) })
+		return aus
+	})
+	l, _ := v.([]*storage.Record)
+	return l, err
+}
+
 func (s *Server) feedListe(c *gin.Context) {
 	sess := s.getSession(c)
 	me := ""
@@ -704,7 +728,7 @@ func (s *Server) feedListe(c *gin.Context) {
 	nurVon := strings.ToLower(strings.TrimSpace(c.Query("author")))
 	nurID := strings.TrimSpace(c.Query("id")) // R813: geteilter Link auf einen Beitrag
 	nurTag := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c.Query("tag")), "#")) // R820
-	alle, err := s.store.List(storage.RecordPost)
+	alle, err := s.feedBeitraege()
 	if err != nil {
 		s.internalError(c, err)
 		return
@@ -714,7 +738,6 @@ func (s *Server) feedListe(c *gin.Context) {
 	if sess != nil && sess.identity != nil {
 		go s.feedZugangErgaenzen(sess, alle, reaktIdx) // R813: neue Kontakte nachträglich freischalten
 	}
-	sort.Slice(alle, func(i, j int) bool { return zahl64(alle[i].Data["ts"]) > zahl64(alle[j].Data["ts"]) })
 	var out []gin.H
 	for _, rec := range alle {
 		if len(out) >= feedSeitenGroe {
@@ -841,7 +864,7 @@ func (s *Server) feedKommentare(c *gin.Context) {
 func (s *Server) feedAnzahl(c *gin.Context) {
 	sess := s.getSession(c)
 	seit := time.Now().Add(-24 * time.Hour).Unix()
-	alle, _ := s.store.List(storage.RecordPost)
+	alle, _ := s.feedBeitraege()
 	reaktIdx := s.feedReaktionenIndex()
 	n := 0
 	for _, rec := range alle {

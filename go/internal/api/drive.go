@@ -348,7 +348,7 @@ func (s *Server) registerDriveRoutes() {
 
 // GET /drivers?lat=&lon=&radius= – Fahrer für die Karte.
 func (s *Server) driveListDrivers(c *gin.Context) {
-	recs, err := s.store.List(storage.RecordDriver)
+	recs, err := s.aktiveFahrer()
 	if err != nil {
 		s.internalError(c, err)
 		return
@@ -358,12 +358,8 @@ func (s *Server) driveListDrivers(c *gin.Context) {
 	radius := parseQueryFloat(c, "radius")
 
 	out := make([]gin.H, 0, len(recs))
-	for _, rec := range recs {
-		if rec == nil || rec.DeletedAt != nil {
-			continue
-		}
-		d := driverFromRecord(rec)
-		if d == nil || !d.Active || d.FID == "" {
+	for _, d := range recs {
+		if d.FID == "" {
 			continue
 		}
 		eintrag := toMap(d)
@@ -386,28 +382,57 @@ func (s *Server) driveListDrivers(c *gin.Context) {
 }
 
 // driverRating fasst die Bewertungen eines Fahrers zusammen.
+//
+// R995: einmal für alle Fahrer gerechnet. Vorher las die Fahrerkarte für JEDEN
+// Fahrer den ganzen Bewertungsbestand neu ein.
 func (s *Server) driverRating(fid string) gin.H {
-	recs, err := s.store.List(storage.RecordRating)
+	type stand struct {
+		summe  float64
+		anzahl int
+	}
+	v, err := s.store.Abgeleitet(storage.RecordRating, "fahrer", func(recs []*storage.Record) any {
+		m := map[string]stand{}
+		for _, r := range recs {
+			if r == nil || r.DeletedAt != nil || r.Data == nil {
+				continue
+			}
+			sub, _ := r.Data["subject"].(string)
+			if st, ok := toFloatOK(r.Data["stars"]); ok && sub != "" && st >= 1 && st <= 5 {
+				x := m[strings.ToLower(sub)]
+				x.summe += st
+				x.anzahl++
+				m[strings.ToLower(sub)] = x
+			}
+		}
+		return m
+	})
 	if err != nil {
 		return gin.H{"count": 0}
 	}
-	summe, anzahl := 0.0, 0
-	for _, r := range recs {
-		if r == nil || r.DeletedAt != nil || r.Data == nil {
-			continue
-		}
-		if sub, _ := r.Data["subject"].(string); !strings.EqualFold(sub, fid) {
-			continue
-		}
-		if st, ok := toFloatOK(r.Data["stars"]); ok && st >= 1 && st <= 5 {
-			summe += st
-			anzahl++
-		}
-	}
-	if anzahl == 0 {
+	x := v.(map[string]stand)[strings.ToLower(fid)]
+	if x.anzahl == 0 {
 		return gin.H{"count": 0}
 	}
-	return gin.H{"count": anzahl, "avg": math.Round(summe/float64(anzahl)*10) / 10}
+	return gin.H{"count": x.anzahl, "avg": math.Round(x.summe/float64(x.anzahl)*10) / 10}
+}
+
+// aktiveFahrer: alle Fahrer, die gerade Aufträge annehmen. Gemeinsam genutzt:
+// nur lesen (R995).
+func (s *Server) aktiveFahrer() ([]*driveDriver, error) {
+	v, err := s.store.Abgeleitet(storage.RecordDriver, "aktiv", func(recs []*storage.Record) any {
+		var l []*driveDriver
+		for _, rec := range recs {
+			if rec == nil || rec.DeletedAt != nil {
+				continue
+			}
+			if d := driverFromRecord(rec); d != nil && d.Active {
+				l = append(l, d)
+			}
+		}
+		return l
+	})
+	l, _ := v.([]*driveDriver)
+	return l, err
 }
 
 func (s *Server) driveGetOwnProfile(c *gin.Context) {
@@ -620,7 +645,7 @@ func (s *Server) driveNeuesGesuchMelden(r *driveRide) {
 			s.driveAnFahrerMelden(ziel, "gebucht", daten)
 			return
 		}
-		recs, err := s.store.List(storage.RecordDriver)
+		recs, err := s.aktiveFahrer()
 		if err != nil {
 			return
 		}
@@ -630,12 +655,8 @@ func (s *Server) driveNeuesGesuchMelden(r *driveRide) {
 			dist float64
 		}
 		var liste []kandidat
-		for _, rec := range recs {
-			if rec == nil || rec.DeletedAt != nil {
-				continue
-			}
-			d := driverFromRecord(rec)
-			if d == nil || !d.Active || d.FID == "" ||
+		for _, d := range recs {
+			if d.FID == "" ||
 				strings.EqualFold(d.FID, r.CustomerFID) {
 				continue // nicht verfügbar, oder der Kunde selbst
 			}
@@ -1154,7 +1175,7 @@ func (s *Server) driveDriverWallet(c *gin.Context) {
 // würde (R639). Zurück kommen Betrag, dessen Name und wie viele Fahrer mit
 // hinterlegten Preisen es überhaupt gibt.
 func (s *Server) schaetzePreis(start DriveStop, km float64) (float64, string, int) {
-	recs, err := s.store.List(storage.RecordDriver)
+	recs, err := s.aktiveFahrer()
 	if err != nil {
 		return 0, "", 0
 	}
@@ -1163,12 +1184,8 @@ func (s *Server) schaetzePreis(start DriveStop, km float64) (float64, string, in
 		dist float64
 	}
 	var liste []kandidat
-	for _, rec := range recs {
-		if rec == nil || rec.DeletedAt != nil {
-			continue
-		}
-		d := driverFromRecord(rec)
-		if d == nil || !d.Active || d.PerKmFND <= 0 {
+	for _, d := range recs {
+		if d.PerKmFND <= 0 {
 			continue
 		}
 		dist := 0.0

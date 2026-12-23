@@ -133,8 +133,12 @@ func viertelstundeVerarbeiten(store *storage.Store, t meter.Token) {
 // pruefeViertel prüft ein Intervall: beide Unterschriften gültig, Mengen
 // stimmen, A und B liegen an den Grenzen.
 func pruefeViertel(w viertelWert) (sigOK, mengeOK, grenzenOK bool) {
-	sigOK = meter.AblesungPruefen(w.Geraet, w.A.Sig, w.Zaehler, w.A.Zeit, w.A.WsBezug, w.A.WsEinspeisung) &&
-		meter.AblesungPruefen(w.Geraet, w.B.Sig, w.Zaehler, w.B.Zeit, w.B.WsBezug, w.B.WsEinspeisung)
+	echt := func(a viertelStand) bool { // R995: jede Ablesung nur einmal prüfen
+		return geprueft.frage(func() bool {
+			return meter.AblesungPruefen(w.Geraet, a.Sig, w.Zaehler, a.Zeit, a.WsBezug, a.WsEinspeisung)
+		}, "ablesung", w.Geraet, a.Sig, w.Zaehler, fmt.Sprint(a.Zeit), a.WsBezug, a.WsEinspeisung)
+	}
+	sigOK = echt(w.A) && echt(w.B)
 	b, ok1 := wsDiff(w.B.WsBezug, w.A.WsBezug)
 	e, ok2 := wsDiff(w.B.WsEinspeisung, w.A.WsEinspeisung)
 	mengeOK = ok1 && ok2 && b == w.BezugWs && e == w.EinspeisungWs
@@ -184,14 +188,7 @@ func (s *Server) viertelstundenListe(c *gin.Context) {
 	}
 	out := []gin.H{}
 	for _, p := range pfade {
-		recs, err := s.store.ListUnterPfad(storage.RecordViertelstunde, p)
-		if err != nil {
-			continue
-		}
-		sort.Slice(recs, func(i, j int) bool { return recs[i].ID > recs[j].ID })
-		if len(recs) > anzahl {
-			recs = recs[:anzahl]
-		}
+		recs := s.store.ListLetzte(storage.RecordViertelstunde, p, anzahl)
 		for _, r := range recs {
 			w, ok := viertelAusRecord(r)
 			if !ok {

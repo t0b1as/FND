@@ -103,7 +103,11 @@ func (n *Node) AttachChain(ctx context.Context, bridge ChainBridge) {
 		}
 		checkBlockClock(c, raw, n.log)
 		if err := c.ImportBlockJSON(raw); err != nil {
-			n.log.Warn("Chain: Live-Block verworfen", zap.Error(err))
+			if strings.Contains(err.Error(), "Lücke") { // R994: beim Aufholen normal
+				n.log.Debug("Chain: Live-Block übersprungen – Rückstand wird aufgeholt", zap.Error(err))
+			} else {
+				n.log.Warn("Chain: Live-Block verworfen", zap.Error(err))
+			}
 		}
 	})
 

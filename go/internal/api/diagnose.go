@@ -850,7 +850,7 @@ func (s *Server) adminDiagnose(c *gin.Context) {
 		"go_marke_mb":     diagGoGrenzeMB,
 		"heap":            diagHeapTop(12),
 		"zugriffe":        z,
-		"hinweise":        diagBewerten(p, proben, laeufe, z, platte, uJetzt, uWar, gedrosselt, logZahl),
+		"hinweise":        wacheHinweise(diagBewerten(p, proben, laeufe, z, platte, uJetzt, uWar, gedrosselt, logZahl)),
 		"node_log":        logs,
 		"node_log_anzahl": logZahl,
 		"nginx_fehler":    diagEnde(diagFehlerLog, 25),

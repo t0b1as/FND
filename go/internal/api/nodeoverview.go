@@ -27,6 +27,7 @@ const nodeInfoProtocol = "/fundus/nodeinfo/1.0.0"
 var processStart = time.Now()
 
 type nodeInfo struct {
+	Validator string `json:"validator,omitempty"` // Adresse, mit der dieser Node Blöcke baut
 	PeerID         string                 `json:"peer_id"`
 	Name           string                 `json:"name"`
 	Revision       string                 `json:"revision"`
@@ -116,6 +117,7 @@ func (s *Server) buildNodeInfo() nodeInfo {
 		}
 	}
 	if s.chain != nil {
+		ni.Validator = s.chain.ValidatorAdresse() // R994
 		ni.Height = s.chain.Height()
 		head := s.chain.HeadHash()
 		ni.HeadHash = fmt.Sprintf("%x", head)

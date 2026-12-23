@@ -93,8 +93,10 @@ func (s *Server) verifyRating(d map[string]any) (ratingView, bool) {
 		return r, false
 	}
 	dg := ratingDigest(r.EscrowID, r.Rater, r.Ratee, r.Stars, r.Time, r.Comment)
-	pub, err := crypto.SigToPub(dg[:], sig)
-	if err != nil || strings.ToLower(chain.PubkeyToAddress(pub).Hex()) != r.Rater {
+	if !geprueft.frage(func() bool {
+		pub, err := crypto.SigToPub(dg[:], sig)
+		return err == nil && strings.ToLower(chain.PubkeyToAddress(pub).Hex()) == r.Rater
+	}, "bewertung", string(dg[:]), string(sig), r.Rater) {
 		return r, false
 	}
 	return r, true
