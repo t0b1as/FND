@@ -331,6 +331,13 @@ func (bc *Blockchain) AccountInfo(a Address) (balance string, nonce uint64) {
 // beim Aufräumen.
 func (bc *Blockchain) Close() error {
 	if bc.store != nil {
+		// R992: Zustand beim Beenden ablegen. Sonst rechnet der nächste Start bis
+		// zu 2000 Blöcke nach – am 71er 9 bis 17 Sekunden.
+		bc.mu.Lock()
+		if bc.state != nil && bc.head != nil && bc.height > 0 && bc.height%SnapshotInterval != 0 {
+			_ = bc.schreibeAbbildLocked()
+		}
+		bc.mu.Unlock()
 		return bc.store.Close()
 	}
 	return nil
@@ -860,6 +867,23 @@ func (bc *Blockchain) saveMeta() error {
 
 // load rekonstruiert State + Head durch erneutes Anwenden aller Blöcke ab Genesis.
 // Deterministische Wiederherstellung: derselbe Block-Verlauf → derselbe State.
+// LadeFortschritt wird bei einem langen Neuaufbau ab und zu aufgerufen (R993).
+var LadeFortschritt func(block, ziel uint64)
+
+// abbilderNach entfernt Abbilder oberhalb von h: Sie stammen von einem
+// verworfenen Ast und verdrängten sonst beim Aufräumen die brauchbaren (R993).
+func (bc *Blockchain) abbilderNach(h uint64) {
+	l, err := os.ReadDir(snapDir(bc.dir))
+	if err != nil {
+		return
+	}
+	for _, e := range l {
+		if x, ok := snapHeightFromName(e.Name()); ok && x > h {
+			_ = os.Remove(snapPath(bc.dir, x))
+		}
+	}
+}
+
 func (bc *Blockchain) load() error {
 	metaRaw, err := os.ReadFile(filepath.Join(bc.dir, "meta.json"))
 	if err != nil {
@@ -900,6 +924,7 @@ func (bc *Blockchain) load() error {
 	// gegen den Blockkopf dieser Höhe. Passt sie nicht, kommt nil zurück und es
 	// wird ganz normal durchgerechnet. Ein Fehler im Abbild kostet also
 	// Startzeit, niemals Richtigkeit.
+	bc.abbilderNach(m.Height) // R993
 	ab := uint64(1)
 	bc.snapInfo = fmt.Sprintf("ohne Abbild, %d Blöcke", m.Height)
 	if snapSt, snapH, _ := bc.ladeAbbild(m.Height); snapSt != nil && snapH >= 1 {
@@ -928,10 +953,19 @@ func (bc *Blockchain) load() error {
 		if err != nil {
 			return fmt.Errorf("Block %d: %w", h, err)
 		}
-		if err := ApplyBlock(head, blk, st, bc.feeCollector); err != nil {
+		if err := blockNachrechnen(head, blk, st, bc.feeCollector, h == m.Height || h%WurzelAbstand == 0); err != nil {
 			return fmt.Errorf("Block %d anwenden: %w", h, err)
 		}
 		head = &blk.Header
+		// R993: Bei einem langen Neuaufbau zwischendurch ablegen – geht der Strom
+		// weg, beginnt er nicht wieder bei Block 1. Gleich davor wurde die Wurzel
+		// verglichen.
+		if h != m.Height && h-ab >= WurzelAbstand && (h%100000 == 0 || (h%WurzelAbstand == 0 && m.Height-h < 30000)) {
+			_ = bc.schreibeAbbild(st, head, h)
+			if LadeFortschritt != nil {
+				LadeFortschritt(h, m.Height)
+			}
+		}
 	}
 
 	if head.Hash() != hexTo32(m.HeadHash) {

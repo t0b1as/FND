@@ -369,13 +369,45 @@ func (bc *Blockchain) pruneSnapshots() {
 			hoehen = append(hoehen, h)
 		}
 	}
-	if len(hoehen) <= snapshotKeep {
-		return
-	}
-	sort.Slice(hoehen, func(i, j int) bool { return hoehen[i] > hoehen[j] })
-	for _, h := range hoehen[snapshotKeep:] {
+	for _, h := range abbilderEntbehrlich(hoehen) {
 		os.Remove(snapPath(bc.dir, h))
 	}
+}
+
+// snapshotWeit: Abstand der Abbilder, die länger liegen bleiben (R992).
+const snapshotWeit = 5 * SnapshotInterval
+
+// abbilderEntbehrlich wählt aus, was weg kann. Es bleiben: die jüngsten drei im
+// gewöhnlichen Abstand, das jüngste vom Beenden des Nodes und je zwei weiter
+// zurückliegende. Ohne diese müsste nach einem tiefen Rückbau (bis zu 17.280
+// Blöcke) die GANZE Chain nachgerechnet werden – vorher reichten die Abbilder
+// nur rund 6.000 Blöcke zurück.
+func abbilderEntbehrlich(hoehen []uint64) []uint64 {
+	sort.Slice(hoehen, func(i, j int) bool { return hoehen[i] > hoehen[j] })
+	var weg []uint64
+	nah, weit, ende := 0, 0, 0
+	for _, h := range hoehen {
+		bleibt := false
+		if h%SnapshotInterval != 0 {
+			if ende < 1 {
+				ende++
+				bleibt = true
+			}
+		} else {
+			if nah < snapshotKeep {
+				nah++
+				bleibt = true
+			}
+			if h%snapshotWeit == 0 && weit < 3 {
+				weit++
+				bleibt = true
+			}
+		}
+		if !bleibt {
+			weg = append(weg, h)
+		}
+	}
+	return weg
 }
 
 func snapHeightFromName(name string) (uint64, bool) {

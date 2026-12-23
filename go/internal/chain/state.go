@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"sync/atomic"
 )
 
 // StateSchemaVersion versioniert das Serialisierungs-/Root-Format des States.
@@ -50,6 +51,7 @@ type State struct {
 	// redeemedReceipts: bereits eingelöste Quittungs-IDs (Anti-Replay für
 	// Storage-Reward-Mint). Verhindert, dass dieselbe Quittung mehrfach FND mintet.
 	redeemedReceipts map[[32]byte]bool
+	redeemedRootStand, solTxRootStand atomic.Pointer[mengenStand] // R992
 	// redeemedSolTxs: bereits verarbeitete Solana-Transaktions-Signaturen
 	// (Anti-Replay für die SOL→FND-Brücke). Verhindert, dass dieselbe
 	// SOL-Einzahlung mehrfach FND gutgeschrieben bekommt. Schlüssel ist der
@@ -373,6 +375,12 @@ func (s *State) metersRoot() [32]byte {
 // redeemedRoot committet die eingelösten Quittungs-IDs (Anti-Replay für
 // Storage-Reward). Deterministisch über sortierte IDs.
 func (s *State) redeemedRoot() [32]byte {
+	// R992: Die Menge wächst nur, ihre Größe bestimmt den Inhalt. Ohne diesen
+	// Zwischenstand wurde sie nach JEDEM Block neu sortiert und durchgehasht.
+	n := len(s.redeemedReceipts)
+	if z := s.redeemedRootStand.Load(); z != nil && z.n == n {
+		return z.wurzel
+	}
 	ids := make([][32]byte, 0, len(s.redeemedReceipts))
 	for id := range s.redeemedReceipts {
 		ids = append(ids, id)
@@ -385,12 +393,20 @@ func (s *State) redeemedRoot() [32]byte {
 		key := id
 		leaves[i] = hashLeaf(key[:], []byte{0x01}) // Wert ist konstant (Marker)
 	}
-	return merkleRoot(leaves, "fundus-empty-redeemed")
+	w := merkleRoot(leaves, "fundus-empty-redeemed")
+	s.redeemedRootStand.Store(&mengenStand{n: n, wurzel: w})
+	return w
 }
 
 // solTxRoot committet die bereits verarbeiteten Solana-Tx-Signaturen in den
 // State-Root (Anti-Replay der SOL→FND-Brücke, deterministisch sortiert).
 func (s *State) solTxRoot() [32]byte {
+	// R992: Die Menge wächst nur, ihre Größe bestimmt den Inhalt. Ohne diesen
+	// Zwischenstand wurde sie nach JEDEM Block neu sortiert und durchgehasht.
+	n := len(s.redeemedSolTxs)
+	if z := s.solTxRootStand.Load(); z != nil && z.n == n {
+		return z.wurzel
+	}
 	ids := make([][32]byte, 0, len(s.redeemedSolTxs))
 	for id := range s.redeemedSolTxs {
 		ids = append(ids, id)
@@ -403,7 +419,9 @@ func (s *State) solTxRoot() [32]byte {
 		key := id
 		leaves[i] = hashLeaf(key[:], []byte{0x01})
 	}
-	return merkleRoot(leaves, "fundus-empty-soltx")
+	w := merkleRoot(leaves, "fundus-empty-soltx")
+	s.solTxRootStand.Store(&mengenStand{n: n, wurzel: w})
+	return w
 }
 
 func (s *State) tokensRoot() [32]byte {
@@ -423,4 +441,10 @@ func (s *State) tokensRoot() [32]byte {
 		leaves[i] = hashLeaf(key[:], s.tokens[id].encode())
 	}
 	return merkleRoot(leaves, "fundus-empty-tokens")
+}
+
+// mengenStand: Wurzel einer nur wachsenden Menge bei n Einträgen.
+type mengenStand struct {
+	n      int
+	wurzel [32]byte
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"sync/atomic"
 	"context"
+	"errors"
 	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
@@ -628,6 +629,9 @@ func main() {
 			if a, ok := chain.AddressFromHex(cfg.ShopBridgeAuthority); ok {
 				chain.StartBruecke = a // R989: vor dem Nachrechnen
 			}
+			chain.LadeFortschritt = func(block, ziel uint64) { // R993
+				log.Info("Chain wird neu aufgebaut – der Node antwortet erst danach", zap.Uint64("block", block), zap.Uint64("von", ziel))
+			}
 			bc, err := chain.NewBlockchain(chainDir, proposer, genesis, expected)
 			api.DiagnosePhase("Chain laden") // R982
 			if err != nil {
@@ -1014,6 +1018,28 @@ func tokenToRecord(tok meter.Token, ownerID string) *storage.Record {
 
 // filestoreP2PAdapter verbindet filestore.P2PAdapter mit p2p.P2PNode.
 type filestoreP2PAdapter struct{ n p2p.P2PNode }
+
+// R992: Dateistücke ohne JSON. Kann der Node das nicht, meldet FrageRoh das so,
+// dass der Dateispeicher den früheren Weg nimmt.
+type rohNode interface {
+	RegisterRoh(protocol string, h func(peerID string, kopf, rumpf []byte) ([]byte, []byte))
+	FrageRoh(ctx context.Context, peerID, protocol string, kopf, rumpf []byte) ([]byte, []byte, error)
+}
+
+var _ rohNode = (*p2p.Node)(nil)
+
+func (a *filestoreP2PAdapter) RegisterRoh(proto string, h func(string, []byte, []byte) ([]byte, []byte)) {
+	if r, ok := a.n.(rohNode); ok {
+		r.RegisterRoh(proto, h)
+	}
+}
+
+func (a *filestoreP2PAdapter) FrageRoh(ctx context.Context, pid, proto string, kopf, rumpf []byte) ([]byte, []byte, error) {
+	if r, ok := a.n.(rohNode); ok {
+		return r.FrageRoh(ctx, pid, proto, kopf, rumpf)
+	}
+	return nil, nil, errors.New("protocols not supported")
+}
 
 func (a *filestoreP2PAdapter) ID() interface{ String() string }    { return a.n.ID() }
 func (a *filestoreP2PAdapter) Peers() []interface{ String() string } {

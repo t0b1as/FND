@@ -156,6 +156,7 @@ type ChunkResponse struct {
 	Error  string `json:"error,omitempty"`
 	FreeGB int64  `json:"free_gb,omitempty"` // freier Speicher des Peers (bei "ping")
 	ProviderAddr string `json:"provider_addr,omitempty"` // Wallet-Adresse des Providers (Phase 2b)
+	Chunks []string `json:"chunks,omitempty"` // bei "list_underreplicated"
 }
 
 // =============================================================================
@@ -218,6 +219,7 @@ type P2PAdapter interface {
 
 // FileStore verwaltet das dezentrale Filesharing.
 type FileStore struct {
+	ohneRoh sync.Map // R992: Peers von vor R992 → Zeitpunkt der Absage
 	chunkGeprueft sync.Map // R989: Kennungen, deren Inhalt seit dem Start geprüft ist
 	// R986: Pause je Ledger-Eintrag nach fehlgeschlagener Vorhaltungs-Prüfung.
 	challengeMu     sync.Mutex
@@ -540,6 +542,7 @@ func New(cfg Config, p2p P2PAdapter, log *zap.Logger) (*FileStore, error) {
 
 	// Chunk-Transfer-Protokoll registrieren
 	p2p.RegisterProtocol(ChunkProtocol, fs.handleChunkRequest)
+	fs.rohAnmelden() // R992
 
 	// Einmalige Migration: Wenn der chunkRefs-Index leer ist (erstes Mal nach
 	// dem Update), aber bereits Chunks/Dateien existieren, die Referenzen aus
@@ -1280,15 +1283,8 @@ func (fs *FileStore) pullUnderreplicatedChunks(ctx context.Context, peerID strin
 		}
 
 		// Chunk von Peer holen
-		fetchReq  := ChunkRequest{Op: "fetch", ChunkHash: chunkHash}
-		fetchData, _ := json.Marshal(fetchReq)
-		chunkData, err := fs.sendAndReceive(ctx, peerID, fetchData)
-		if err != nil {
-			continue
-		}
-
-		var fetchResp ChunkResponse
-		if json.Unmarshal(chunkData, &fetchResp) != nil || !fetchResp.OK {
+		fetchResp, err := fs.chunkFrage(ctx, peerID, ChunkRequest{Op: "fetch", ChunkHash: chunkHash})
+		if err != nil || !fetchResp.OK {
 			continue
 		}
 
@@ -1363,15 +1359,8 @@ func (fs *FileStore) handleReplicationAnnounce(data []byte) {
 	defer cancel()
 
 	for _, pid := range ann.CurrentPeers {
-		fetchReq  := ChunkRequest{Op: "fetch", ChunkHash: ann.ChunkHash}
-		fetchData, _ := json.Marshal(fetchReq)
-		respData, err := fs.sendAndReceive(ctx, pid, fetchData)
-		if err != nil {
-			continue
-		}
-
-		var resp ChunkResponse
-		if json.Unmarshal(respData, &resp) != nil || !resp.OK {
+		resp, err := fs.chunkFrage(ctx, pid, ChunkRequest{Op: "fetch", ChunkHash: ann.ChunkHash})
+		if err != nil || !resp.OK {
 			continue
 		}
 
@@ -1488,15 +1477,11 @@ func (fs *FileStore) checkAvailability(ctx context.Context, fileSize int64, redu
 
 // fetchChunkFromPeers holt einen Chunk von einer Liste lebender Peers.
 func (fs *FileStore) fetchChunkFromPeers(ctx context.Context, chunkHash string, peers []string) ([]byte, error) {
-	req := ChunkRequest{Op: "fetch", ChunkHash: chunkHash}
-	reqData, _ := json.Marshal(req)
-
 	for _, pid := range peers {
-		respData, err := fs.sendAndReceive(ctx, pid, reqData)
-		if err != nil { continue }
-
-		var resp ChunkResponse
-		if json.Unmarshal(respData, &resp) != nil || !resp.OK { continue }
+		resp, err := fs.chunkFrage(ctx, pid, ChunkRequest{Op: "fetch", ChunkHash: chunkHash})
+		if err != nil || !resp.OK {
+			continue
+		}
 
 		// Integrität: Chunks über ihren Hash, Manifeste (Kennung
 		// "manifest_<contentHash>") über die Datei, die sie beschreiben (R989).
@@ -1578,6 +1563,12 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "ungültige Anfrage"})
 		return resp
 	}
+	resp, _ := json.Marshal(fs.chunkBeantworten(peerID, req))
+	return resp
+}
+
+// chunkBeantworten bearbeitet eine Anfrage, gleich auf welchem Weg sie kam.
+func (fs *FileStore) chunkBeantworten(peerID string, req ChunkRequest) ChunkResponse {
 
 	switch req.Op {
 	case "ping":
@@ -1585,19 +1576,16 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		free := (fs.cfg.AllocGB * 1024 * 1024 * 1024) - fs.used
 		fs.mu.RUnlock()
 		if free < ChunkSize {
-			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "kein Speicher", FreeGB: 0})
-			return resp
+			return ChunkResponse{OK: false, Error: "kein Speicher", FreeGB: 0}
 		}
-		resp, _ := json.Marshal(ChunkResponse{OK: true, FreeGB: free / (1024 * 1024 * 1024)})
-		return resp
+		return ChunkResponse{OK: true, FreeGB: free / (1024 * 1024 * 1024)}
 
 	case "list_underreplicated":
 		// Welche lokalen Chunks haben weniger als 5 Repliken?
 		ctx2, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		hashes := fs.handleListUnderreplicated(ctx2)
-		resp, _ := json.Marshal(map[string]interface{}{"ok": true, "chunks": hashes})
-		return resp
+		return ChunkResponse{OK: true, Chunks: hashes}
 
 	case "store":
 		// Fremder Chunk fürs Netz — als gehostet markieren (host:-Owner), damit
@@ -1607,12 +1595,10 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		// Kennung beliebiger Inhalt ablegen.
 		if !chunkKennungGueltig(req.ChunkHash) || len(req.Data) == 0 || len(req.Data) > ChunkSize+1024 ||
 			!chunkInhaltPasst(req.ChunkHash, req.Data) {
-			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "Inhalt passt nicht zur Kennung"})
-			return resp
+			return ChunkResponse{OK: false, Error: "Inhalt passt nicht zur Kennung"}
 		}
 		if err := fs.storeChunkWithOwner(req.ChunkHash, req.Data, "host:remote"); err != nil {
-			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: err.Error()})
-			return resp
+			return ChunkResponse{OK: false, Error: err.Error()}
 		}
 
 		// Telemetrie (lokal). Der ECHTE Verdienst-Nachweis läuft über Quittungen:
@@ -1622,14 +1608,12 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		fs.bytesStored += int64(len(req.Data))
 		fs.mu.Unlock()
 
-		resp, _ := json.Marshal(ChunkResponse{OK: true, ProviderAddr: fs.providerAddrHex()})
-		return resp
+		return ChunkResponse{OK: true, ProviderAddr: fs.providerAddrHex()}
 
 	case "fetch":
 		chunk, err := fs.loadChunkLocal(req.ChunkHash)
 		if err != nil {
-			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "chunk nicht gefunden"})
-			return resp
+			return ChunkResponse{OK: false, Error: "chunk nicht gefunden"}
 		}
 
 		// Telemetrie (lokal). Echter Nachweis: Konsument schickt danach per
@@ -1638,41 +1622,34 @@ func (fs *FileStore) handleChunkRequest(peerID string, data []byte) []byte {
 		fs.bytesSent += int64(len(chunk))
 		fs.mu.Unlock()
 
-		resp, _ := json.Marshal(ChunkResponse{OK: true, Data: chunk, ProviderAddr: fs.providerAddrHex()})
-		return resp
+		return ChunkResponse{OK: true, Data: chunk, ProviderAddr: fs.providerAddrHex()}
 
 	case "proof":
 		// R986: Nachweis, dass der Chunk noch da ist, ohne ihn zu übertragen.
 		if len(req.Data) < 8 || len(req.Data) > 64 || req.Length <= 0 || req.Length > proofFensterMax || req.Offset < 0 {
-			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "ungültiger Nachweis-Auftrag"})
-			return resp
+			return ChunkResponse{OK: false, Error: "ungültiger Nachweis-Auftrag"}
 		}
 		fenster, _, err := fs.chunkAusschnitt(req.ChunkHash, req.Offset, req.Length)
 		if err != nil {
-			resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "chunk nicht gefunden"})
-			return resp
+			return ChunkResponse{OK: false, Error: "chunk nicht gefunden"}
 		}
-		resp, _ := json.Marshal(ChunkResponse{OK: true, Data: proofWert(req.Data, fenster), ProviderAddr: fs.providerAddrHex()})
-		return resp
+		return ChunkResponse{OK: true, Data: proofWert(req.Data, fenster), ProviderAddr: fs.providerAddrHex()}
 
 	case "receipt":
 		// Konsument reicht eine signierte Quittung für eine zuvor erbrachte
 		// store/fetch-Leistung nach. Annahme nur, wenn dieser Node der im
 		// Receipt benannte Provider ist (sonst sammelte man fremde Nachweise).
 		ok := fs.acceptReceipt(req.Receipt)
-		resp, _ := json.Marshal(ChunkResponse{OK: ok})
-		return resp
+		return ChunkResponse{OK: ok}
 
 	case "delete":
 		// R989: abgeschafft. Kein Node hat das je geschickt, aber jeder Peer
 		// konnte damit beliebige Chunks löschen – auch die eigenen Dateien des
 		// Betreibers.
-		resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "nicht erlaubt"})
-		return resp
+		return ChunkResponse{OK: false, Error: "nicht erlaubt"}
 	}
 
-	resp, _ := json.Marshal(ChunkResponse{OK: false, Error: "unbekannte Operation"})
-	return resp
+	return ChunkResponse{OK: false, Error: "unbekannte Operation"}
 }
 
 // =============================================================================
@@ -1971,11 +1948,6 @@ func (fs *FileStore) setProgressCb(cb func(phase string, done, total int)) {
 
 // replicateChunkToPeer sendet einen Chunk per libp2p Stream an einen Peer.
 func (fs *FileStore) replicateChunkToPeer(ctx context.Context, peerID, hash string, data []byte) error {
-	req := ChunkRequest{Op: "store", ChunkHash: hash, Data: data}
-	reqData, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
 	// WICHTIG: eigener kurzer Timeout, damit die Replikation den Upload NICHT
 	// blockiert. Der Aufrufer-ctx kann bis zu 6h laufen (runFinish); ohne eigene
 	// Frist haengt die Finalisierung an einem langsamen Peer. 20s reichen fuer
@@ -1983,12 +1955,11 @@ func (fs *FileStore) replicateChunkToPeer(ctx context.Context, peerID, hash stri
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	respData, err := fs.sendAndReceive(sendCtx, peerID, reqData)
+	resp, err := fs.chunkFrage(sendCtx, peerID, ChunkRequest{Op: "store", ChunkHash: hash, Data: data})
 	if err != nil {
 		return err
 	}
-	var resp ChunkResponse
-	if json.Unmarshal(respData, &resp) != nil || !resp.OK {
+	if !resp.OK {
 		return fmt.Errorf("store bei peer %s abgelehnt", shortPeer(peerID))
 	}
 	// Quittung ueber die eingelagerten Bytes ausstellen (best effort, eigener
@@ -2070,17 +2041,12 @@ func (fs *FileStore) tryFetchChunkOnce(ctx context.Context, hash string) ([]byte
 		return nil, false
 	}
 
-	req := ChunkRequest{Op: "fetch", ChunkHash: hash}
-	reqData, _ := json.Marshal(req)
-
 	for _, peerID := range loc.PeerIDs {
 		if peerID == fs.cfg.PeerID { continue } // schon lokal geprüft
-		respData, err := fs.sendAndReceive(ctx, peerID, reqData)
-		if err != nil { continue }
-
-		var resp ChunkResponse
-		if err := json.Unmarshal(respData, &resp); err != nil { continue }
-		if !resp.OK || len(resp.Data) == 0 { continue }
+		resp, err := fs.chunkFrage(ctx, peerID, ChunkRequest{Op: "fetch", ChunkHash: hash})
+		if err != nil || !resp.OK || len(resp.Data) == 0 {
+			continue
+		}
 
 		// Integrität prüfen
 		h := blake3Sum256(resp.Data)

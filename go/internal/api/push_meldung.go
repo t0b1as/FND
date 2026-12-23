@@ -65,6 +65,13 @@ func (s *Server) registerPushMeldung() {
 		if !s.hatPushAnmeldung(fid) {
 			return ok(false)
 		}
+		// R992: Wortlaut nur von den eigenen Nodes des Empfängers.
+		if !enthaelt(s.eigeneNodes(fid), peerID) {
+			var gut bool
+			if m, gut = meldungVonFremdem(peerID, fid, m); !gut {
+				return ok(false)
+			}
+		}
 		// Dieselbe Meldung (gleiches Etikett) nicht doppelt binnen 30 Sekunden –
 		// sie kann über mehrere Wege eintreffen.
 		schluessel := fid + "|" + m.Tag
@@ -72,6 +79,11 @@ func (s *Server) registerPushMeldung() {
 		if letzt, da := pushMeldungLetzt[schluessel]; da && time.Since(letzt) < 30*time.Second {
 			pushMeldungMu.Unlock()
 			return ok(false)
+		}
+		for k, t := range pushMeldungLetzt { // R992: sonst wächst die Liste endlos
+			if time.Since(t) > time.Minute {
+				delete(pushMeldungLetzt, k)
+			}
 		}
 		pushMeldungLetzt[schluessel] = time.Now()
 		pushMeldungMu.Unlock()

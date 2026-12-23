@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 
@@ -157,6 +158,7 @@ func TestBrueckeBeimStartR989(t *testing.T) {
 	g, _ := a.loadBlock(0)
 	dir, eigner := a.dir, a.proposer
 	a.Close()
+	os.RemoveAll(snapDir(dir)) // R992: das Abbild vom Beenden machte das Nachrechnen überflüssig
 	defer func() { StartBruecke = Address{} }()
 	if _, err := NewBlockchain(dir, eigner, g, [32]byte{}); err == nil {
 		t.Fatal("Gegenprobe: ohne Brücken-Adresse sollte das Laden scheitern")

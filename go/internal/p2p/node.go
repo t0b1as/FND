@@ -1054,7 +1054,13 @@ func (n *Node) SendAndReceive(ctx context.Context, peerID string, protocol strin
 	}
 	defer s.Close()
 
-	// Anfrage senden
+	// Anfrage senden – mit Frist: Nimmt der andere Node nichts ab, hing der
+	// Aufruf sonst über die Frist des Aufrufers hinaus (R992).
+	if dl, ok := ctx.Deadline(); ok {
+		_ = s.SetWriteDeadline(dl)
+	} else {
+		_ = s.SetWriteDeadline(time.Now().Add(streamFrist))
+	}
 	if _, err := s.Write(data); err != nil {
 		return nil, fmt.Errorf("p2p: Stream write: %w", err)
 	}

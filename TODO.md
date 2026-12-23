@@ -33,6 +33,16 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R993:** Neuaufbau der Chain in Minuten statt Stunden (Ausfall .39 am 23.12.).
+  - Ursache: .39 war rund 43 h abgeschnitten, Rückbau auf Block 1.130.900 – alle Abbilder lagen darüber, Nachrechnen ab Block 1 mit voller Wurzel je Block.
+  - Beim Nachrechnen eigener Blöcke Wurzel nur alle 10.000 Blöcke und am Ende (`blockNachrechnen`, `WurzelAbstand`); Zwischenabbilder; Abbilder verworfener Äste werden entfernt.
+  - nginx: API antwortet beim Start mit lesbarer Meldung (`@api_nicht_bereit`).
+  - Offen: Gründer .39 Unterspannung; cgroup_disable=memory macht MemoryMax auf den Pis wirkungslos.
+- [x] **R992:** Dateistücke ohne JSON, schnellerer Start, Meldungen fremder Nodes.
+  - `p2p/roh.go` + `filestore/roh.go`: Protokoll `/fundus/chunk/2.0.0` (Längen, Kopf, Rohdaten); Nodes vor R992 weiter über 1.0.0. Höchstens 4 zugleich, 2 je Peer.
+  - Chain: Wurzel der eingelösten Quittungen/SOL-Gutschriften nur bei Änderung neu; Abbild beim Beenden; drei weiter zurückliegende Abbilder (je 10.000 Blöcke) für tiefe Rückbauten.
+  - Push: Wortlaut nur von eigenen Nodes; fremde nur fester Verkaufshinweis, 6 je Stunde. Anrufe: Sperre je Absender statt je Empfänger.
+  - Offen: Zwischenspeicher Feed/Drive/Partner/Energiemarkt; unbenutzte Funktionen; alte Tests; Bibliotheken.
 - [x] **R991:** Offene Punkte aus der Durchsicht, zweiter Teil.
   - PayPal (`paypal_nachschlagen.go`): Meldet ein nicht vertrauter Node einen Verkauf, fragt der Verkäufer-Node die Bestellung selbst ab (GET, gleicher PayPal-Zugang nötig): Status, Empfänger, Angebot (sku), Menge, Zahlung ↔ Kauf-Kennung. Sonst „bitte prüfen" mit Grund. Kaufvermerke tragen die Bestellnummer, damit es auch über den Abgleich geht. Gegen echtes PayPal noch nicht erprobt.
   - Fassungen (`storage/fassung.go`): Änderungsdatum steht als `_stand` in den unterschriebenen Daten; `Put` stempelt Datensätze aus dem Netz nicht mehr neu; ohne Unterschrift lässt sich keine unterschriebene Fassung ersetzen; `HandleIncoming` prüft das Datum. Löschmarken eigener Einträge werden unterschrieben. Eigener Altbestand wird eine Minute nach dem Start einmal neu unterschrieben.

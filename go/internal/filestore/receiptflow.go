@@ -467,17 +467,15 @@ func (fs *FileStore) challengeAusschnitt(ctx context.Context, e hostingEntry) ch
 // challengeVoll ist der frühere Weg: den ganzen Chunk holen und seinen Hash
 // prüfen. Nur noch als Rückfall.
 func (fs *FileStore) challengeVoll(ctx context.Context, e hostingEntry) challengeErgebnis {
-	reqData, _ := json.Marshal(ChunkRequest{Op: "fetch", ChunkHash: e.ChunkHash})
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	respData, err := fs.sendAndReceive(cctx, e.PeerID, reqData)
+	resp, err := fs.chunkFrage(cctx, e.PeerID, ChunkRequest{Op: "fetch", ChunkHash: e.ChunkHash})
 	if err != nil {
 		fs.log.Debug("Vorhaltungs-Challenge: Provider nicht erreichbar",
 			zap.String("peer", shortPeer(e.PeerID)), zap.Error(err))
 		return challengeNichtErreichbar
 	}
-	var resp ChunkResponse
-	if json.Unmarshal(respData, &resp) != nil || !resp.OK || len(resp.Data) == 0 {
+	if !resp.OK || len(resp.Data) == 0 {
 		return challengeNichtVorhanden
 	}
 	respHash := blake3Sum256(resp.Data)

@@ -153,7 +153,7 @@ func BuildBlock(parent *BlockHeader, proposer Address, timestamp uint64, txs []*
 // ApplyBlock validiert einen Block gegen parent + state und wendet ihn an
 // (für Nodes, die einen fremden Block nachvollziehen). state wird verändert.
 func ApplyBlock(parent *BlockHeader, blk *Block, state *State, feeCollector Address) error {
-	_, err := applyBlock(parent, blk, state, feeCollector, false)
+	_, err := applyBlock(parent, blk, state, feeCollector, false, true)
 	return err
 }
 
@@ -161,10 +161,26 @@ func ApplyBlock(parent *BlockHeader, blk *Block, state *State, feeCollector Addr
 // die Saldoänderungen je Adresse (R823). Für den Buchungsindex, der auf
 // einem eigenen Schattenzustand läuft – nie auf dem Zustand der Chain.
 func ApplyBlockErfasst(parent *BlockHeader, blk *Block, state *State, feeCollector Address) ([]Buchung, error) {
-	return applyBlock(parent, blk, state, feeCollector, true)
+	return applyBlock(parent, blk, state, feeCollector, true, blk.Header.Height%WurzelAbstand == 0)
 }
 
-func applyBlock(parent *BlockHeader, blk *Block, state *State, feeCollector Address, messen bool) (buchungen []Buchung, err error) {
+// WurzelAbstand: So oft wird beim NACHRECHNEN eigener Blöcke die
+// Zustandswurzel verglichen (R993).
+//
+// Die Wurzel verdichtet den ganzen Zustand; nach jedem von über einer Million
+// Blöcken gerechnet dauerte ein Neuaufbau auf einem Pi Stunden. Nötig ist das
+// nur bei fremden Blöcken. Eigene wurden bei der Annahme schon geprüft: Weicht
+// beim Nachrechnen irgendein Block ab, stimmt die Wurzel am Ende nicht mehr –
+// und die wird immer verglichen, zusätzlich zur Verkettung jedes Kopfes.
+const WurzelAbstand uint64 = 10000
+
+// blockNachrechnen wendet einen eigenen, bei der Annahme geprüften Block an.
+func blockNachrechnen(parent *BlockHeader, blk *Block, state *State, feeCollector Address, wurzel bool) error {
+	_, err := applyBlock(parent, blk, state, feeCollector, false, wurzel)
+	return err
+}
+
+func applyBlock(parent *BlockHeader, blk *Block, state *State, feeCollector Address, messen, wurzel bool) (buchungen []Buchung, err error) {
 	if messen {
 		defer func() { state.erfassung = nil }() // auch bei Fehler nicht stehen lassen
 	}
@@ -210,7 +226,7 @@ func applyBlock(parent *BlockHeader, blk *Block, state *State, feeCollector Addr
 			buchungen = append(buchungen, state.erfassungAbschliessen(blk, i, tx)...)
 		}
 	}
-	if blk.Header.StateRoot != state.Root() {
+	if wurzel && blk.Header.StateRoot != state.Root() {
 		return nil, zustandAngefasst{errors.New("chain: state_root stimmt nicht nach Anwendung")}
 	}
 	return buchungen, nil

@@ -23,7 +23,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -37,11 +36,6 @@ type pushAskMsg struct {
 	Video    bool   `json:"video"`
 	TS       int64  `json:"ts"`
 }
-
-var (
-	pushAskMu    sync.Mutex
-	pushAskLetzt = map[string]time.Time{}
-)
 
 // registerPushAsk nimmt Meldewünsche entgegen und stellt sie lokal zu.
 func (s *Server) registerPushAsk() {
@@ -70,19 +64,17 @@ func (s *Server) registerPushAsk() {
 			}
 			return ok(false)
 		}
-		// Nicht öfter als alle 20 Sekunden je Empfänger.
-		pushAskMu.Lock()
-		if letzt, da := pushAskLetzt[fid]; da && time.Since(letzt) < 20*time.Second {
-			pushAskMu.Unlock()
+		// Nicht öfter als alle 20 Sekunden je Empfänger UND Absender-Node, dazu
+		// Obergrenzen je Absender und je Empfänger (R992). Die Sperre galt vorher
+		// allein je Empfänger: Wer alle 20 Sekunden eine Meldung schickte, konnte
+		// damit echte Anrufe stummschalten.
+		if !fremdeAnrufe.erlaubt(fid+"|"+peerID, 1, 20*time.Second) ||
+			!fremdeAnrufe.erlaubt("p|"+peerID, 20, 10*time.Minute) ||
+			!fremdeAnrufe.erlaubt("f|"+fid, 40, 10*time.Minute) {
 			return ok(false)
 		}
-		pushAskLetzt[fid] = time.Now()
-		pushAskMu.Unlock()
 
-		name := strings.TrimSpace(m.Von)
-		if name == "" {
-			name = "jemandem"
-		}
+		name := anruferName(m.Von)
 		titel := "📞 Anruf"
 		if m.Video {
 			titel = "📹 Videoanruf"
