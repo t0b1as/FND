@@ -46,7 +46,8 @@ import (
 
 const (
 	backupMagic     = "FNDBAK2\n" // 2 = XChaCha20-Poly1305
-	backupMaxBytes  = 200 << 20 // 200 MB unverschlüsselt (Pi-Speicher!)
+	backupMaxBytes  = 400 << 20 // unkomprimiert
+	backupMaxGepackt = 120 << 20 // gepackt – so viel Arbeitsspeicher braucht es (R997)
 	backupReplicas  = 3
 	backupInterval  = 24 * time.Hour
 	backupEtcDir    = "/etc/fundus"
@@ -59,6 +60,7 @@ type backupState struct {
 	Salt      string `json:"salt"`      // base64, 16 Byte
 	LookupID  string `json:"lookup_id"` // hex – Kennung des Verweises im Netz
 	LastHash  string `json:"last_hash,omitempty"`
+	VorHash   string `json:"vor_hash,omitempty"` // die Sicherung davor (R997)
 	LastTime  int64  `json:"last_time,omitempty"`
 	LastSize  int64  `json:"last_size,omitempty"`
 	LastError string `json:"last_error,omitempty"`
@@ -109,13 +111,24 @@ func backupSkip(name string, isDir bool) bool {
 		"chain-move.pending", "restore-staging", "restore.pending", "restored-etc":
 		return true
 	}
-	// R996: Große Bestände ohne Schlüssel- oder Geldbezug. Mit ihnen lag die
-	// Sicherung am 71er über der Grenze und fiel ganz aus.
-	if name == "flugdaten" || name == "ki-bilder" || strings.HasPrefix(name, "druck-") {
+	// R996: KI-Bilder (letzte 50 Entwürfe) und Druckreste.
+	if name == "ki-bilder" || strings.HasPrefix(name, "druck-") || name == flugNachholen {
 		return true
 	}
 	if strings.HasPrefix(name, "chain.") || strings.HasSuffix(name, ".tmp") {
 		return true
+	}
+	return false
+}
+
+// backupSkipPfad: Spuren und Typbilder der Flugdaten sichert backup_flug.go
+// einzeln; Tabellen und Einstellungen gehören in die Hauptsicherung (R997).
+func backupSkipPfad(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	for _, p := range []string{"flugdaten/spuren", "flugdaten/typbilder"} {
+		if rel == p || strings.HasPrefix(rel, p+"/") {
+			return true
+		}
 	}
 	return false
 }
@@ -132,7 +145,7 @@ func (s *Server) backupUmfang() (int64, string) {
 		}
 		rel, _ := filepath.Rel(root, p)
 		top := strings.SplitN(rel, string(filepath.Separator), 2)[0]
-		if backupSkip(top, info.IsDir()) || (info.Mode()&os.ModeSymlink) != 0 {
+		if backupSkip(top, info.IsDir()) || backupSkipPfad(rel) || (info.Mode()&os.ModeSymlink) != 0 {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
@@ -160,6 +173,9 @@ func (s *Server) backupUmfang() (int64, string) {
 }
 
 // buildBackupArchive: tar.gz mit data/… und etc/… (in den Speicher).
+// R997: über eine temporäre Datei, damit nur das gepackte Ergebnis im
+// Arbeitsspeicher liegt, einmal und ohne mitwachsenden Puffer. Vor dem Ergebnis
+// bleibt vorn Platz für den Kopf, sodass an Ort und Stelle verschlüsselt wird.
 func (s *Server) buildBackupArchive() ([]byte, error) {
 	// R987: erst messen, dann lesen. Bis R986 wurde bis zur Grenze alles in
 	// den Arbeitsspeicher gepackt und erst dann abgebrochen – auf einem Pi
@@ -168,8 +184,15 @@ func (s *Server) buildBackupArchive() ([]byte, error) {
 		return nil, fmt.Errorf("Datenmenge %d MB über der Grenze von %d MB – Sicherung nicht begonnen (größte Einträge: %s)",
 			summe>>20, backupMaxBytes>>20, groesste)
 	}
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
+	tmpDir := filepath.Join(s.cfg.DataDir, "tmp") // wird nicht mitgesichert
+	_ = os.MkdirAll(tmpDir, 0o700)
+	buf, err := os.CreateTemp(tmpDir, "sicherung-*.gz")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(buf.Name())
+	defer buf.Close()
+	gz := gzip.NewWriter(buf)
 	tw := tar.NewWriter(gz)
 	var total int64
 	add := func(src, name string, info os.FileInfo) error {
@@ -182,21 +205,26 @@ func (s *Server) buildBackupArchive() ([]byte, error) {
 			return nil // nicht lesbar (z.B. Rechte) → überspringen
 		}
 		defer f.Close()
+		// R997: Größe der GEÖFFNETEN Datei. Tabellen werden jede Minute ersetzt;
+		// mit der Größe von vorher brach die ganze Sicherung ab.
+		if jetzt, err := f.Stat(); err == nil {
+			info = jetzt
+		}
 		hdr := &tar.Header{Name: name, Mode: int64(info.Mode().Perm()), Size: info.Size(), ModTime: info.ModTime()}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		_, err = io.Copy(tw, f)
+		_, err = io.Copy(tw, io.LimitReader(f, info.Size())) // wächst sie noch, bleibt der Rest für morgen
 		return err
 	}
 	root := s.cfg.DataDir
-	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+	err = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info == nil || p == root {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)
 		top := strings.SplitN(rel, string(filepath.Separator), 2)[0]
-		if backupSkip(top, info.IsDir()) || (info.Mode()&os.ModeSymlink) != 0 {
+		if backupSkip(top, info.IsDir()) || backupSkipPfad(rel) || (info.Mode()&os.ModeSymlink) != 0 {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
@@ -229,7 +257,40 @@ func (s *Server) buildBackupArchive() ([]byte, error) {
 	if err := gz.Close(); err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	groesse, err := buf.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, err
+	}
+	if groesse > backupMaxGepackt {
+		return nil, fmt.Errorf("Sicherung gepackt %d MB, über der Grenze von %d MB", groesse>>20, backupMaxGepackt>>20)
+	}
+	if _, err := buf.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	b := make([]byte, backupKopf+int(groesse), backupKopf+int(groesse)+chacha20poly1305.Overhead)
+	if _, err := io.ReadFull(buf, b[backupKopf:]); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// backupKopf: Platz für Kennung, Salt und Nonce vor den Daten.
+const backupKopf = len(backupMagic) + 16 + chacha20poly1305.NonceSizeX
+
+// backupVerschliessen verschlüsselt das Ergebnis von buildBackupArchive an Ort
+// und Stelle. Format wie backupSeal.
+func backupVerschliessen(key, salt, b []byte) ([]byte, error) {
+	aead, err := chacha20poly1305.NewX(key)
+	if err != nil {
+		return nil, err
+	}
+	n := copy(b, backupMagic)
+	n += copy(b[n:], salt)
+	nonce := b[n:backupKopf]
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return aead.Seal(b[:backupKopf], nonce, b[backupKopf:], []byte(backupMagic)), nil
 }
 
 // Format: magic(8) || salt(16) || nonce(24) || XChaCha20-Poly1305(tar.gz)
@@ -287,11 +348,18 @@ func (s *Server) runBackup(ctx context.Context) error {
 	if err1 != nil || err2 != nil || len(key) != 32 || len(salt) != 16 {
 		return fail(errors.New("Sicherungsschlüssel beschädigt – bitte neu einrichten"))
 	}
+	// R997: erst die Flugdaten, damit ihr Verzeichnis in der Hauptsicherung
+	// steckt. Scheitert das, wird trotzdem gesichert.
+	if err := s.flugSichern(st, key, salt, func(name string, b []byte) (string, error) {
+		return s.fileStore.UploadWithRedundancy(ctx, bytes.NewReader(b), "application/octet-stream", name, backupReplicas)
+	}, s.fileStore.RemoveFromIndex); err != nil && s.log != nil {
+		s.log.Warn("Flugdaten nicht vollständig gesichert", zap.Error(err))
+	}
 	plain, err := s.buildBackupArchive()
 	if err != nil {
 		return fail(err)
 	}
-	blob, err := backupSeal(key, plain, salt)
+	blob, err := backupVerschliessen(key, salt, plain)
 	if err != nil {
 		return fail(err)
 	}
@@ -301,6 +369,12 @@ func (s *Server) runBackup(ctx context.Context) error {
 	if err != nil {
 		return fail(fmt.Errorf("Ablage im Dateispeicher: %w", err))
 	}
+	// R997: Die vorletzte Sicherung freigeben. Bis R996 blieben alle liegen, hier
+	// und auf den anderen Nodes.
+	if st.VorHash != "" && st.VorHash != hash {
+		s.fileStore.RemoveFromIndex(st.VorHash)
+	}
+	st.VorHash = st.LastHash
 	st.LastHash, st.LastTime, st.LastSize, st.LastError = hash, time.Now().Unix(), int64(len(blob)), ""
 	s.saveBackupState(st)
 	s.publishBackupPointer(ctx, st, name)
@@ -379,6 +453,8 @@ func (s *Server) registerBackupRoutes() {
 	g.GET("/status", s.backupStatus)
 	g.POST("/setup", s.backupSetup)
 	g.POST("/run", s.backupRunNow)
+	g.GET("/flugdaten.zip", s.flugdatenZip) // R997
+	s.flugNachholenStarten()
 	g.POST("/restore", s.backupRestore)
 	backupLoopOne.Do(func() { go s.backupLoop() })
 }
@@ -388,7 +464,7 @@ func (s *Server) backupStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"enabled": st.Enabled, "last_hash": st.LastHash, "last_time": st.LastTime,
 		"last_size": st.LastSize, "last_error": st.LastError, "replicas": backupReplicas,
-		"filestore": s.fileStore != nil,
+		"filestore": s.fileStore != nil, "flug": s.flugSicherungStatus(),
 	})
 }
 
@@ -546,6 +622,8 @@ func ApplyStagedRestore(dataDir, seedFile string, log *zap.Logger) {
 	if _, err := os.Stat(filepath.Join(src, "db")); err == nil {
 		_ = os.RemoveAll(filepath.Join(dataDir, "db"))
 	}
+	// R997: Spuren und Typbilder holt der Node nach dem Start aus dem Netz.
+	_ = os.WriteFile(filepath.Join(dataDir, flugNachholen), nil, 0o600)
 	moved := 0
 	_ = filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() {

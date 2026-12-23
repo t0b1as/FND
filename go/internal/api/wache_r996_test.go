@@ -16,7 +16,7 @@ func TestWacheErreichbarR996(t *testing.T) {
 			t.Errorf("%+v → %q", x, r.Titel)
 		}
 	}
-	if !backupSkip("flugdaten", true) || !backupSkip("druck-123", true) || backupSkip("db", true) {
+	if backupSkip("flugdaten", true) || !backupSkipPfad("flugdaten/spuren/x") || backupSkipPfad("flugdaten/tabellen/x") || !backupSkip("druck-123", true) || backupSkip("db", true) {
 		t.Error("Sicherungsumfang")
 	}
 }

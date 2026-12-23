@@ -32,7 +32,7 @@ func TestSicherungUmfangR987(t *testing.T) {
 	_ = f.Truncate(backupMaxBytes + 1<<20)
 	_ = f.Close()
 	_, err = s.buildBackupArchive()
-	if err == nil || !strings.Contains(err.Error(), "nicht begonnen") || !strings.Contains(err.Error(), "messdaten 201 MB") {
+	if err == nil || !strings.Contains(err.Error(), "nicht begonnen") || !strings.Contains(err.Error(), "messdaten 401 MB") {
 		t.Fatalf("Meldung: %v", err)
 	}
 }

@@ -562,6 +562,7 @@ ngx.print([[
       <button class="btn" id="bk-run">Jetzt sichern</button>
       <button class="btn btn-outline" id="bk-change">Passwort ändern</button>
     </div>
+    <div id="bk-flug" class="meta" style="display:none;margin-top:10px"></div>
     <div id="bk-out" class="meta" style="margin-top:8px"></div>
     <details style="margin-top:14px">
       <summary style="cursor:pointer;font-weight:600">Wiederherstellen (z.B. auf einem neuen Pi)</summary>
@@ -597,6 +598,14 @@ ngx.print([[
           'letzte Sicherung ' + esc(when) + ', ' + (d.last_size/1048576).toFixed(1).replace('.', ',') + ' MB, ' + d.replicas + ' Kopien' +
           '<div style="margin-top:4px;font-size:12px">Hash: <code style="word-break:break-all">' + esc(d.last_hash) + '</code></div>';
       } else { st.innerHTML = (d.last_error ? '<span style="color:#f66">⚠ ' + esc(d.last_error) + '</span>' : '⏳ Eingerichtet – erste Sicherung läuft …'); }
+      var f = d.flug || {}, fz = el('bk-flug');
+      if (f.da) {
+        fz.style.display = '';
+        fz.innerHTML = '<b>Flugdaten</b>: ' + f.tabellen + ' Rekordtabellen (in der täglichen Sicherung), Spuren von ' + f.tage + ' Tagen und ' + f.bilder + ' Bilddateien einzeln gesichert (' + (f.bytes/1048576).toFixed(0) + ' MB)' +
+          (f.fehler ? '<br><span style="color:#f66">⚠ ' + esc(f.fehler) + '</span>' : '') +
+          '<br>Spuren löscht der Node nach ' + f.behalten + ' Tagen (einstellbar unter Aeronautik), Tabellen nie.' +
+          '<br><a class="btn btn-outline" style="display:inline-block;margin-top:6px" href="/api/v1/admin/backup/flugdaten.zip" download>Alle Flugdaten herunterladen (ZIP)</a>';
+      }
       el('bk-setup').style.display = d.enabled ? 'none' : '';
       el('bk-actions').style.display = d.enabled ? '' : 'none';
     } catch(e){ el('bk-status').textContent = '✗ ' + e.message; }
