@@ -3043,7 +3043,7 @@ async function loadNAT() {
   const d = await r.json();
   const rows = [
     [ST.reachability, d.reachability||'–'],
-    [ST.public_ip, (d.addrs||[]).find(a=>a.includes('/ip4/')&&!a.includes('192.168')&&!a.includes('127.'))||ST.behind_nat],
+    [ST.public_ip, d.domain || (d.public_addrs||[])[0] || ST.behind_nat],
     ['DHT-Modus', d.dht_mode||'–'],
     ['NAT-Traversal', d.nat_traversal||'–'],
     ['Verbindungen', (d.connections_direct!=null)
@@ -3052,11 +3052,12 @@ async function loadNAT() {
         : '–'],
     ['Relay-Vermittler (Fundus)', (d.relay_candidates!=null)
         ? (d.relay_candidates > 0 ? d.relay_candidates + ' verfügbar'
-           : 'keiner – mind. ein Node braucht Portweiterleitung oder FUNDUS_P2P_REACHABILITY=public')
+           : (d.erreichbar ? 'dieser Node ist selbst einer' : 'keiner verbunden'))
         : '–'],
     ['Erreichbarkeit (Vorgabe)', d.reachability_setting || 'auto'],
     [ST.recommendation, d.recommendation||'–'],
   ];
+  if (d.erreichbar) rows.push(['Für andere durchgereicht', d.vermittelt_mb + ' von höchstens ' + d.vermittelt_max_mb + ' MB heute, ' + d.vermittelt_offen + ' offen']);
   div.innerHTML = rows.map(([k,v]) =>
     `<div class="nat-row"><span class="nat-key">${k}</span><span>${v}</span></div>`
   ).join('');

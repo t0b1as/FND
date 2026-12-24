@@ -562,7 +562,7 @@ func (s *Server) registerRoutes() {
 
 // NodeRevision ist die eincompilierte Build-Revision (für /health-Diagnose).
 // Bei jedem Release erhöhen, damit eindeutig prüfbar ist, welche Version läuft.
-const NodeRevision = "R997"
+const NodeRevision = "R998"
 
 // SourceFingerprint: Prüfsumme der Go-Quellen, aus denen dieses Programm gebaut
 // wurde (per -ldflags -X gesetzt von push-release.ps1 / deploy-fundus.ps1).
@@ -675,12 +675,14 @@ func (s *Server) postConnectPeer(c *gin.Context) {
 
 // natRecommendation gibt eine Handlungsempfehlung basierend auf dem NAT-Status.
 func natRecommendation(status map[string]interface{}) string {
-	if pub, ok := status["has_public_ip"].(bool); ok && pub {
-		return "✓ Direkt erreichbar – keine Port-Weiterleitung nötig"
+	if ja, _ := status["erreichbar"].(bool); ja {
+		return "✓ Von außen erreichbar – nichts zu tun"
 	}
-	return "⚠ Hinter NAT – UPnP wird versucht. " +
-		"Für optimale Performance: Port 4001 TCP+UDP im Router weiterleiten. " +
-		"Hole Punching und Circuit Relay als Fallback aktiv."
+	if k, _ := status["relay_candidates"].(int); k > 0 {
+		return "✓ Hinter einem Router, aber mit einem Treffpunkt verbunden – andere Nodes finden diesen Pi"
+	}
+	return "⚠ Von außen nicht erreichbar und mit keinem Treffpunkt verbunden. Im Heimnetz funktioniert alles; " +
+		"Nodes in anderen Netzen kommen nur durch, wenn der Router es zulässt."
 }
 
 // =============================================================================

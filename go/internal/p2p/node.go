@@ -75,6 +75,9 @@ const (
 
 // Node ist der Kern des P2P-Netzwerks.
 type Node struct {
+	domain      string // R998: eigene Domain mit gültigem Zertifikat
+	vermittlung *vermittlungZaehler
+	erreichbar  atomic.Int32 // network.Reachability laut AutoNAT
 	pflege verbindungsPflege // R994
 	abgleichMu sync.Mutex // R991: ein Bestandsabgleich zugleich
 	nachladen sync.Mutex // R990: höchstens ein Chain-Nachladen zugleich
@@ -152,6 +155,11 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 	// koordiniert libp2p anschließend das Hole Punching (DCUtR): beide Seiten
 	// senden gleichzeitig, die NAT-Tabellen lernen die Verbindung als
 	// ESTABLISHED – danach läuft der Verkehr direkt.
+	domain := oeffentlicheDomain(cfg) // R998
+	vermittlung := &vermittlungZaehler{max: vermittlungTagMax}
+	if cfg.P2PRelayTagMB > 0 {
+		vermittlung.max = int64(cfg.P2PRelayTagMB) << 20
+	}
 	var selfNode atomic.Pointer[Node]
 	peerSource := func(ctx context.Context, num int) <-chan peer.AddrInfo {
 		out := make(chan peer.AddrInfo, num)
@@ -230,7 +238,7 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 		// Loopback-Adressen nicht an andere Peers announcen (erzeugte bei der
 		// Gegenseite nur "dial to self attempted"); zusätzlich konfigurierte
 		// öffentliche Adressen (FUNDUS_P2P_ANNOUNCE) anhängen.
-		libp2p.AddrsFactory(announceFilter(cfg)),
+		libp2p.AddrsFactory(announceFilter(cfg, domain)),
 	}
 	if cfg.P2PRelayService {
 		// Dieser Node dient anderen (z.B. hinter Mobilfunk-CGNAT) als Relay.
@@ -241,13 +249,25 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 		// Zugangsregel: unbegrenzt NUR für Fundus-Nodes (sprechen "/fundus/…"-
 		// Protokolle). Ohne Regel hätte jeder libp2p-Teilnehmer über diesen
 		// Anschluss Datenverkehr vermitteln lassen können.
-		opts = append(opts, libp2p.EnableRelayService(relayv2.WithInfiniteLimits(), relayv2.WithACL(fundusRelayACLInst)))
+		// R998: Über nginx kommen alle von 127.0.0.1 – die Grenze je Adresse (8)
+		// träfe sonst alle zusammen. Dafür zählt vermittlung die Datenmenge.
+		res := relayv2.DefaultResources()
+		res.MaxReservationsPerIP = res.MaxReservations
+		opts = append(opts, libp2p.EnableRelayService(relayv2.WithResources(res), relayv2.WithInfiniteLimits(),
+			relayv2.WithACL(fundusRelayACLInst), relayv2.WithMetricsTracer(vermittlung)))
 	}
 	// Erreichbarkeit vorgeben, statt auf AutoNAT zu warten (bei wenigen Nodes
 	// bleibt AutoNAT oft lange "unbekannt" – dann starten weder Relay-Dienst
 	// noch Relay-Suche). public: Portweiterleitung/öffentliche IP vorhanden →
 	// Relay-Dienst für andere. private: hinter NAT/CGNAT → sofort Relay suchen.
-	switch strings.ToLower(strings.TrimSpace(cfg.P2PReachability)) {
+	erreichbarkeit := strings.ToLower(strings.TrimSpace(cfg.P2PReachability))
+	if domain != "" {
+		opts = append(opts, libp2p.ListenAddrStrings(fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws", cfg.P2PWSPort)))
+		if erreichbarkeit == "" || erreichbarkeit == "auto" {
+			erreichbarkeit = "public" // über die Domain, siehe einstieg.go
+		}
+	}
+	switch erreichbarkeit {
 	case "public":
 		opts = append(opts, libp2p.ForceReachabilityPublic())
 	case "private":
@@ -257,6 +277,7 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 	if err != nil {
 		return nil, fmt.Errorf("create libp2p host: %w", err)
 	}
+	fundusRelayACLInst.setVermittlung(vermittlung)
 	fundusRelayACLInst.setPeerstore(h.Peerstore()) // Relay-Zugangsregel braucht die Protokoll-Liste der Peers
 
 
@@ -318,6 +339,12 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 		cfg:    cfg,
 		log:    log,
 		peers:  make(map[peer.ID]time.Time),
+		domain: domain,
+		vermittlung: vermittlung,
+	}
+	node.erreichbarkeitVerfolgen(ctx)
+	if domain != "" {
+		log.Info("Treffpunkt im Internet aktiv", zap.String("domain", domain))
 	}
 	selfNode.Store(node) // Relay-Kandidaten aus verbundenen Fundus-Nodes
 
@@ -377,8 +404,12 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 
 // Bootstrap kontaktiert bekannte Bootstrap-Nodes aus der Konfiguration.
 func (n *Node) Bootstrap(ctx context.Context) error {
-	if len(n.cfg.BootstrapPeers) == 0 {
-		n.log.Info("No bootstrap peers configured – starting standalone")
+	// R998: Die Verbindungspflege lief nur, wenn Startadressen eingetragen waren.
+	// Ohne sie – auf den meisten Pis – wurde nach einer Trennung nie neu gewählt.
+	go n.connectionKeeper(ctx)
+	sofort, fern := einstiegListe(n.cfg, n.host.ID())
+	go n.einstiegHalten(ctx, fern, einstiegTakt)
+	if len(sofort) == 0 {
 		return nil
 	}
 
@@ -386,7 +417,7 @@ func (n *Node) Bootstrap(ctx context.Context) error {
 	var errs []error
 	var mu sync.Mutex
 
-	for _, addrStr := range n.cfg.BootstrapPeers {
+	for _, addrStr := range sofort {
 		wg.Add(1)
 		go func(addr string) {
 			defer wg.Done()
@@ -429,12 +460,9 @@ func (n *Node) Bootstrap(ctx context.Context) error {
 	// Gegenseite) alle 30 s neu verbinden. Der Node hinter CGNAT baut so die
 	// ausgehende Verbindung nach Hause selbst wieder auf; über sie laufen
 	// dann auch Streams in Gegenrichtung (Tunnel).
-	go n.keepBootstrapPeers(ctx)
-	// Getrennte Fundus-Nodes aktiv wieder anwählen (auch über Relay → danach
-	// Hole Punching zur direkten Verbindung).
-	go n.connectionKeeper(ctx)
+	go n.keepBootstrapPeers(ctx, sofort)
 
-	if len(errs) > 0 && len(errs) == len(n.cfg.BootstrapPeers) {
+	if len(errs) > 0 && len(errs) == len(sofort) {
 		return fmt.Errorf("all %d bootstrap peers failed", len(errs))
 	}
 	return nil
@@ -1142,7 +1170,7 @@ func (n *Node) NATStatus() map[string]interface{} {
 			relayAddrs = append(relayAddrs, s)
 			continue
 		}
-		if !isPrivateAddr(s) {
+		if manet.IsPublicAddr(addr) { // R998: bisher zählten auch lokale IPv6-Adressen
 			hasPublicAddr = true
 			publicAddrs = append(publicAddrs, s)
 		}
@@ -1160,9 +1188,18 @@ func (n *Node) NATStatus() map[string]interface{} {
 			direct++
 		}
 	}
+	// R998: Eine öffentliche Adresse allein sagt nichts darüber, ob jemand
+	// durchkommt. Maßgeblich ist die Rückwahlprobe (AutoNAT) oder die Domain.
+	stand := network.Reachability(n.erreichbar.Load())
+	erreichbar := n.domain != "" || stand == network.ReachabilityPublic
+	vermitteltB, vermitteltMax, vermitteltOffen := n.vermittlung.stand()
 	switch {
-	case hasPublicAddr:
-		reachability = "public (direkte Adresse vorhanden — bei CGNAT trotzdem evtl. nur via Relay erreichbar)"
+	case n.domain != "":
+		reachability = "von außen erreichbar über " + n.domain + " (Port 443)"
+	case stand == network.ReachabilityPublic:
+		reachability = "von außen erreichbar (durch Rückwahl bestätigt)"
+	case hasPublicAddr && stand == network.ReachabilityUnknown:
+		reachability = "noch ungeprüft"
 	case hasRelayAddr:
 		reachability = "nat (über Relay erreichbar)"
 	default:
@@ -1173,6 +1210,11 @@ func (n *Node) NATStatus() map[string]interface{} {
 		"reachability":     reachability,
 		"addrs":            n.Addrs(),
 		"has_public_ip":    hasPublicAddr,
+		"erreichbar":       erreichbar,
+		"domain":           n.domain,
+		"vermittelt_mb":    vermitteltB >> 20,
+		"vermittelt_max_mb": vermitteltMax >> 20,
+		"vermittelt_offen": vermitteltOffen,
 		"has_relay_addr":   hasRelayAddr,
 		"public_addrs":     publicAddrs,
 		"relay_addrs":      relayAddrs,
@@ -1213,20 +1255,6 @@ func defaultRelays() []peer.AddrInfo {
 	return result
 }
 
-// isPrivateAddr prüft ob eine Multiaddr eine private IP enthält.
-func isPrivateAddr(addr string) bool {
-	privateRanges := []string{
-		"/ip4/10.", "/ip4/172.", "/ip4/192.168.", "/ip4/127.",
-		"/ip6/::1", "/ip6/fc", "/ip6/fd",
-	}
-	for _, r := range privateRanges {
-		if len(addr) >= len(r) && addr[:len(r)] == r {
-			return true
-		}
-	}
-	return false
-}
-
 // relaysFor liefert die statischen Relays: eigene (FUNDUS_P2P_RELAYS) zuerst,
 // danach die öffentlichen Standard-Relays als Fallback.
 // ownRelays: selbst konfigurierte Relays (FUNDUS_P2P_RELAYS).
@@ -1246,12 +1274,15 @@ func ownRelays(cfg *config.Config) []peer.AddrInfo {
 
 // announceFilter entfernt Loopback-Adressen aus den announcten Adressen und
 // hängt konfigurierte öffentliche Adressen an.
-func announceFilter(cfg *config.Config) func([]multiaddr.Multiaddr) []multiaddr.Multiaddr {
+func announceFilter(cfg *config.Config, domain string) func([]multiaddr.Multiaddr) []multiaddr.Multiaddr {
 	var extra []multiaddr.Multiaddr
 	for _, a := range cfg.P2PAnnounce {
 		if ma, err := multiaddr.NewMultiaddr(a); err == nil {
 			extra = append(extra, ma)
 		}
+	}
+	if m := domainAdresse(domain); domain != "" && m != nil {
+		extra = append(extra, m)
 	}
 	return func(addrs []multiaddr.Multiaddr) []multiaddr.Multiaddr {
 		out := make([]multiaddr.Multiaddr, 0, len(addrs)+len(extra))
@@ -1266,9 +1297,9 @@ func announceFilter(cfg *config.Config) func([]multiaddr.Multiaddr) []multiaddr.
 }
 
 // keepBootstrapPeers verbindet konfigurierte Bootstrap-Peers periodisch neu.
-func (n *Node) keepBootstrapPeers(ctx context.Context) {
+func (n *Node) keepBootstrapPeers(ctx context.Context, adressen []string) {
 	var infos []peer.AddrInfo
-	for _, a := range n.cfg.BootstrapPeers {
+	for _, a := range adressen {
 		ma, err := multiaddr.NewMultiaddr(a)
 		if err != nil {
 			continue
@@ -1456,12 +1487,19 @@ func (n *Node) fundusRelayCandidates() []peer.AddrInfo {
 
 type fundusRelayACL struct {
 	mu sync.RWMutex
+	vermittlung *vermittlungZaehler // R998
 	ps interface {
 		GetProtocols(peer.ID) ([]protocol.ID, error)
 	}
 }
 
 var fundusRelayACLInst = &fundusRelayACL{}
+
+func (a *fundusRelayACL) setVermittlung(v *vermittlungZaehler) {
+	a.mu.Lock()
+	a.vermittlung = v
+	a.mu.Unlock()
+}
 
 func (a *fundusRelayACL) setPeerstore(ps interface {
 	GetProtocols(peer.ID) ([]protocol.ID, error)
@@ -1502,6 +1540,12 @@ func (a *fundusRelayACL) AllowReserve(p peer.ID, _ multiaddr.Multiaddr) bool {
 // Der Anrufer muss ebenfalls Fundus sprechen; ist das noch unbekannt, wird
 // zugelassen – das Ziel nimmt ohnehin nur Fundus-Protokolle an.
 func (a *fundusRelayACL) AllowConnect(src peer.ID, _ multiaddr.Multiaddr, dest peer.ID) bool {
+	a.mu.RLock()
+	v := a.vermittlung
+	a.mu.RUnlock()
+	if v != nil && !v.frei() {
+		return false // Tagesmenge erreicht (R998)
+	}
 	return a.fundusState(dest) == 1 && a.fundusState(src) != 0
 }
 
@@ -1529,6 +1573,11 @@ func (n *Node) PeerImHeimnetz(peerID string) bool {
 }
 
 func heimnetzAdresse(m multiaddr.Multiaddr) bool {
+	// R998: Was über die Domain hereinkommt, reicht nginx von 127.0.0.1 weiter.
+	// Das ist das Internet, nicht das Heimnetz.
+	if istWebsocket(m) {
+		return false
+	}
 	ip, err := manet.ToIP(m)
 	if err != nil {
 		return false

@@ -200,7 +200,20 @@ func (n *Node) neuAnwaehlen(ctx context.Context, sem chan struct{}, pid peer.ID,
 		defer ab()
 		return n.host.Connect(c, ai) == nil
 	}
+	// R998: zuerst nur im Heimnetz. Sonst gewinnt womöglich der Umweg über die
+	// Domain, und der andere Pi gilt nicht mehr als Gerät im eigenen Netz.
+	alle := ai.Addrs
+	ai.Addrs = nil
+	for _, m := range alle {
+		if heimnetzAdresse(m) {
+			ai.Addrs = append(ai.Addrs, m)
+		}
+	}
 	ok := versuch()
+	if !ok {
+		ai.Addrs = alle
+		ok = versuch()
+	}
 	if !ok && n.dht != nil { // Adresse geändert? Über das Netz neu suchen.
 		c, ab := context.WithTimeout(ctx, 30*time.Second)
 		neu, err := n.dht.FindPeer(c, pid)

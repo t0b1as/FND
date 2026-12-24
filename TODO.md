@@ -33,6 +33,13 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R998:** Treffpunkt im Internet (`p2p/einstieg.go`).
+  - Node mit gültigem Zertifikat nimmt Node-Verbindungen über seine Domain, Port 443, an (nginx: WebSocket auf „/“ → 127.0.0.1:4003) und vermittelt. Domain aus dem Zertifikat, `FUNDUS_P2P_DOMAIN` überschreibt („aus“ = nie).
+  - Einstiegspunkt fest im Programm und in `bootstrap-peers.txt`; angewählt erst, wenn im Heimnetz nichts gefunden wurde.
+  - Durchgereicht: Dateistücke nur bis 256 KB, höchstens 5 GB am Tag (`FUNDUS_P2P_RELAY_TAG_MB`).
+  - Verbindungspflege (R994) lief ohne eingetragene Startadresse nicht – startet jetzt immer.
+  - WebSocket-Verbindungen (über nginx von 127.0.0.1) zählen nie als Heimnetz.
+  - Anzeige der Erreichbarkeit nach Rückwahlprobe/Domain statt nach vorhandener Adresse.
 - [x] **R997:** Flugdaten sichern.
   - Tabellen/Einstellungen wieder in der Hauptsicherung; Spuren (je Tag) und Typbilder (16 Pakete) einzeln in den Dateispeicher (`backup_flug.go`, Verzeichnis `flugsicherung.json`), Nachladen nach Wiederherstellung über Merker `flugdaten.nachholen`.
   - ZIP-Download `/api/v1/admin/backup/flugdaten.zip`.

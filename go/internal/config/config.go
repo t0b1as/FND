@@ -22,6 +22,9 @@ type Config struct {
 	P2PRelays      []string // eigene Circuit-Relays (Multiaddr inkl. /p2p/<id>), vor den öffentlichen
 	P2PRelayService bool    // dieser Node bietet anderen Nodes Relay an (braucht öffentlich erreichbaren Port)
 	P2PAnnounce    []string // zusätzlich announcte eigene Adressen (z.B. /ip4/<öffentl.IP>/tcp/4001)
+	P2PDomain      string   // R998: eigene Domain für Node-Verbindungen über Port 443; leer = aus dem Zertifikat, "aus" = nie
+	P2PWSPort      int      // R998: Lauscher auf 127.0.0.1, an den nginx weiterreicht
+	P2PRelayTagMB  int      // R998: höchstens so viel am Tag für andere durchreichen (0 = Vorgabe 5 GB)
 	P2PReachability string  // auto | public | private (Erreichbarkeit vorgeben statt AutoNAT)
 	PeersMax       int      // Maximale Peer-Replikate (Standard: 5)
 
@@ -227,6 +230,9 @@ func Load(log *zap.Logger) *Config {
 	cfg.P2PAnnounce = envStrList("FUNDUS_P2P_ANNOUNCE", "")
 	cfg.P2PRelayService = envBool("FUNDUS_P2P_RELAY_SERVICE", true)
 	cfg.P2PReachability = envStr("FUNDUS_P2P_REACHABILITY", "auto")
+	cfg.P2PDomain = envStr("FUNDUS_P2P_DOMAIN", "")
+	cfg.P2PWSPort = envInt("FUNDUS_P2P_WS_PORT", 4003) // fest in den nginx-Vorlagen
+	cfg.P2PRelayTagMB = envInt("FUNDUS_P2P_RELAY_TAG_MB", 0)
 
 	// Bootstrap-Peers: kommagetrennte Multiaddr-Liste
 	raw := envStr("FUNDUS_BOOTSTRAP_PEERS", "")

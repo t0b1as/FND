@@ -94,13 +94,15 @@ func rohSchreiben(w io.Writer, kopf, rumpf []byte) error {
 	return err
 }
 
-func rohLesen(r io.Reader) (kopf, rumpf []byte, err error) {
+func rohLesen(r io.Reader) ([]byte, []byte, error) { return rohLesenBis(r, rohRumpfMax) }
+
+func rohLesenBis(r io.Reader, rumpfMax uint32) (kopf, rumpf []byte, err error) {
 	var vor [8]byte
 	if _, err := io.ReadFull(r, vor[:]); err != nil {
 		return nil, nil, err
 	}
 	k, l := binary.BigEndian.Uint32(vor[:4]), binary.BigEndian.Uint32(vor[4:])
-	if k > rohKopfMax || l > rohRumpfMax {
+	if k > rohKopfMax || l > rumpfMax {
 		return nil, nil, fmt.Errorf("p2p: Nachricht zu groß (%d/%d Bytes)", k, l)
 	}
 	kopf = make([]byte, k)
@@ -128,7 +130,12 @@ func (n *Node) RegisterRoh(protocol string, h func(peerID string, kopf, rumpf []
 		}
 		defer sperre.geben(von)
 		_ = s.SetReadDeadline(time.Now().Add(streamFrist))
-		kopf, rumpf, err := rohLesen(s)
+		hoechstens := uint32(rohRumpfMax)
+		vermittelt := isRelayedConn(s.Conn())
+		if vermittelt { // R998: Große Dateien nicht über den Anschluss eines Dritten
+			hoechstens = rohVermitteltMax
+		}
+		kopf, rumpf, err := rohLesenBis(s, hoechstens)
 		if err != nil {
 			_ = s.Reset()
 			return
@@ -143,6 +150,10 @@ func (n *Node) RegisterRoh(protocol string, h func(peerID string, kopf, rumpf []
 			return
 		}
 		rumpf = nil
+		if vermittelt && len(ar) > rohVermitteltMax {
+			_ = s.Reset()
+			return
+		}
 		_ = s.SetWriteDeadline(time.Now().Add(streamFrist))
 		if rohSchreiben(s, ak, ar) != nil {
 			_ = s.Reset()
@@ -166,6 +177,10 @@ func (n *Node) FrageRoh(ctx context.Context, peerID, protocol string, kopf, rump
 		frist = dl
 	}
 	_ = s.SetDeadline(frist)
+	if len(rumpf) > rohVermitteltMax && isRelayedConn(s.Conn()) {
+		_ = s.Reset()
+		return nil, nil, errNurVermittelt
+	}
 	if err := rohSchreiben(s, kopf, rumpf); err != nil {
 		_ = s.Reset()
 		return nil, nil, err
