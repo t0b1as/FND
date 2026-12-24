@@ -29,7 +29,7 @@ function lockedCardHtml(m, cls){
   if (st === 'angefragt') btn = '<button type="button" class="btn-lock" disabled>⏳ Angefragt</button>';
   else if (st === 'anfrage_offen') btn = '<button type="button" class="btn-lock" onclick="event.stopPropagation();openTab(\'freigaben\')">Anfrage ansehen</button>';
   else if (st === 'abgelehnt') btn = '<button type="button" class="btn-lock" disabled>Abgelehnt</button>';
-  else btn = fid ? '<button type="button" class="btn-lock" onclick="event.stopPropagation();partnerAnfragen(\'' + escapeHtml(fid) + '\', this)">🔓 Profil anfragen</button>' : '';
+  else btn = fid ? '<button type="button" class="btn-lock" onclick="event.stopPropagation();partnerAnfragen(\'' + jsA(fid) + '\', this)">🔓 Profil anfragen</button>' : '';
   return '<div class="' + cls + ' locked">' +
     '<div class="match-photo match-noimg">🔒</div>' +
     '<div class="match-info">' +
@@ -114,9 +114,10 @@ function fgZeile(z, aktionen){
     '<div class="fg-id">' + escapeHtml(z.fundus_id) + (datum ? ' · ' + datum : '') + '</div></div>' +
     '<div class="fg-act">' + aktionen + '</div></div>';
 }
+function jsA(t) { return String(t == null ? '' : t).replace(/[^\w .,:;\/?=+()@~\u00a0-\uffff-]|[\u2028\u2029]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); }); }
 function fgBtn(txt, fid, aktion, prim){
   return '<button type="button" class="btn' + (prim ? ' btn-prim' : '') + '" style="padding:4px 10px" ' +
-    'onclick="fgAktion(\'' + escapeHtml(fid) + '\',\'' + aktion + '\',this)">' + txt + '</button>';
+    'onclick="fgAktion(\'' + jsA(fid) + '\',\'' + aktion + '\',this)">' + txt + '</button>';
 }
 async function fgAktion(fid, aktion, btn){
   if (aktion === 'entziehen' && !confirm('Freigabe entziehen? Dein Profil bekommt einen neuen Schlüssel; diese Person sieht künftige Änderungen nicht mehr.')) return;

@@ -109,6 +109,11 @@ type driveRide struct {
 	EscrowID     string      `json:"escrow_id,omitempty"`
 	PaidFND      float64     `json:"paid_fnd,omitempty"`
 	PaidAt       *time.Time  `json:"paid_at,omitempty"`
+	// Unterschriften beider Seiten über die Fahrt (R1000, drive_beleg.go)
+	DriverSig    string      `json:"driver_sig,omitempty"`
+	DriverPub    string      `json:"driver_pub,omitempty"`
+	CustomerSig  string      `json:"customer_sig,omitempty"`
+	CustomerPub  string      `json:"customer_pub,omitempty"`
 	CreatedAt    time.Time   `json:"created_at"`
 	LockedAt     *time.Time  `json:"locked_at,omitempty"`
 	DoneAt       *time.Time  `json:"done_at,omitempty"`
@@ -284,6 +289,9 @@ func driverFromRecord(rec *storage.Record) *driveDriver {
 	if json.Unmarshal(raw, &d) != nil {
 		return nil
 	}
+	if !fidMuster.MatchString(d.FID) || !strings.EqualFold(rec.ID, "driver:"+d.FID) { // R1000: Kennung landet in der Oberfläche
+		return nil
+	}
 	return &d
 }
 
@@ -301,6 +309,9 @@ func rideFromRecord(rec *storage.Record) *driveRide {
 	}
 	if r.ID == "" {
 		r.ID = rec.ID
+	}
+	if r.ID != rec.ID || !fahrtFormGueltig(&r) { // R1000
+		return nil
 	}
 	return &r
 }
@@ -322,6 +333,7 @@ func (s *Server) registerDriveRoutes() {
 		g.PUT("/driver/me", s.driveSaveOwnProfile)
 		g.POST("/route", s.driveRoute)
 		g.GET("/rides", s.driveListRides)
+		g.GET("/bewertbar", s.driveBewertbar)
 		g.POST("/rides", s.driveCreateRide)
 		g.POST("/rides/:id/accept", s.driveAcceptRide)
 		g.POST("/rides/:id/release", s.driveReleaseRide)
@@ -396,13 +408,16 @@ func (s *Server) driverRating(fid string) gin.H {
 			if r == nil || r.DeletedAt != nil || r.Data == nil {
 				continue
 			}
-			sub, _ := r.Data["subject"].(string)
-			if st, ok := toFloatOK(r.Data["stars"]); ok && sub != "" && st >= 1 && st <= 5 {
-				x := m[strings.ToLower(sub)]
-				x.summe += st
-				x.anzahl++
-				m[strings.ToLower(sub)] = x
+			// R1000: nur unterschriebene, und nur was ein Kunde über seinen
+			// Fahrer sagt – Bewertungen als Fahrgast zählten vorher mit.
+			w, ok := fahrtBewertungLesen(r.Data)
+			if !ok || w.Author != w.Customer || r.ID != fahrtBewertungID(w.RideID, w.Author) {
+				continue
 			}
+			x := m[w.Subject]
+			x.summe += float64(w.Stars)
+			x.anzahl++
+			m[w.Subject] = x
 		}
 		return m
 	})
@@ -718,11 +733,12 @@ func (s *Server) driveAcceptRide(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	sig, pub := s.fahrtUnterschreiben(c, r, fid) // R1000: Der Fahrer sagt die Fahrt zu
 	// Gehört die Fahrt einem anderen Node? Dann dorthin weiterreichen (R644) –
 	// nur der Besitzer kann eine gültig signierte Fassung erzeugen.
 	if !s.driveIsOwner(rec) {
 		preis, eta := s.driveAngebotFuer(fid, r)
-		if s.driveForward(c, rec, "accept", map[string]any{"price_fnd": preis, "eta_min": eta}) {
+		if s.driveForward(c, rec, "accept", mitFahrtSig(map[string]any{"price_fnd": preis, "eta_min": eta}, sig, pub)) {
 			return
 		}
 	}
@@ -746,6 +762,8 @@ func (s *Server) driveAcceptRide(c *gin.Context) {
 	r.DriverFID = fid
 	r.DriverName = s.displayNameFor(fid) // damit der Kunde sieht, wer fährt
 	r.LockedAt = &jetzt
+	r.CustomerSig, r.CustomerPub, r.DriverSig, r.DriverPub = "", "", "", ""
+	r.bestaetigen(fid, sig, pub)
 	// Voraussichtliche Ankunft am ersten Halt (R643).
 	if drec, derr := s.store.Get(storage.RecordDriver, "driver:"+fid); derr == nil && drec != nil {
 		if d := driverFromRecord(drec); d != nil && (d.Lat != 0 || d.Lon != 0) && len(r.Stops) > 0 {
@@ -766,6 +784,7 @@ func (s *Server) driveReleaseRide(c *gin.Context) {
 			return fmt.Errorf("nur der zugeteilte Fahrer kann freigeben")
 		}
 		r.Status, r.DriverFID, r.DriverName, r.LockedAt, r.PriceFND = "open", "", "", nil, 0
+		r.CustomerSig, r.CustomerPub, r.DriverSig, r.DriverPub = "", "", "", ""
 		return nil
 	})
 }
@@ -804,8 +823,14 @@ func (s *Server) driveChangeStatus(c *gin.Context, aktion string, fn func(*drive
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	var sig, pub string
+	var daten map[string]any
+	if aktion == "done" { // R1000: Abschließen bestätigt die Fahrt
+		sig, pub = s.fahrtUnterschreiben(c, r, r.DriverFID)
+		daten = mitFahrtSig(nil, sig, pub)
+	}
 	if !s.driveIsOwner(rec) {
-		if s.driveForward(c, rec, aktion, nil) {
+		if s.driveForward(c, rec, aktion, daten) {
 			return
 		}
 	}
@@ -813,6 +838,7 @@ func (s *Server) driveChangeStatus(c *gin.Context, aktion string, fn func(*drive
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
+	r.bestaetigen(me, sig, pub)
 	s.driveSaveRide(rec, r)
 	// Beide Seiten über den neuen Stand informieren (R643).
 	switch r.Status {
@@ -866,6 +892,8 @@ func (s *Server) driveSaveRide(rec *storage.Record, r *driveRide) {
 		}
 		return
 	}
+	s.belegAblegen(r, r.CustomerFID) // R1000: zum Bewerten, das Gesuch wird bald gelöscht
+	s.belegAblegen(r, r.DriverFID)
 	rec.Data = toMap(r)
 	rec.UpdatedAt = time.Now()
 	if s.node != nil {
@@ -916,84 +944,6 @@ func (s *Server) displayNameFor(fid string) string {
 	return fid
 }
 
-// ── Bewertung eines Fahrers (R635) ──────────────────────────────────────────
-// Verankert an einer ABGESCHLOSSENEN Fahrt: Nur wer wirklich gefahren ist bzw.
-// mitgefahren ist, kann bewerten – dasselbe Prinzip wie beim Marktplatz, wo die
-// Bewertung an eine Hinterlegung auf der Chain gebunden ist.
-
-func (s *Server) driveRateDriver(c *gin.Context) {
-	me := s.sessionFID(c)
-	if me == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Bitte zuerst anmelden."})
-		return
-	}
-	var req struct {
-		Stars   int    `json:"stars"`
-		Comment string `json:"comment"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Stars < 1 || req.Stars > 5 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Bitte 1 bis 5 Sterne angeben."})
-		return
-	}
-	kommentar := strings.TrimSpace(strings.ReplaceAll(req.Comment, "\r", ""))
-	if len([]rune(kommentar)) > 500 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Kommentar höchstens 500 Zeichen."})
-		return
-	}
-	_, r, err := s.driveLoadRide(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		return
-	}
-	if r.Status != "done" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Erst nach Abschluss der Fahrt bewertbar."})
-		return
-	}
-	// Wer darf wen bewerten? Kunde bewertet Fahrer, Fahrer bewertet Kunde.
-	var subjekt string
-	switch {
-	case strings.EqualFold(r.CustomerFID, me):
-		subjekt = r.DriverFID
-	case strings.EqualFold(r.DriverFID, me):
-		subjekt = r.CustomerFID
-	default:
-		c.JSON(http.StatusForbidden, gin.H{"error": "Nur die Beteiligten dieser Fahrt können bewerten."})
-		return
-	}
-	if subjekt == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Diese Fahrt hat keinen Gegenpart."})
-		return
-	}
-	data := map[string]any{
-		"kind":    "drive",
-		"ride_id": r.ID,
-		"subject": strings.ToLower(subjekt),
-		"author":  strings.ToLower(me),
-		"stars":   req.Stars,
-		"comment": kommentar,
-		"ts":      time.Now().Unix(),
-	}
-	rec := &storage.Record{
-		ID:        "rating-drive-" + strings.TrimPrefix(r.ID, "ride:") + "-" + strings.ToLower(me),
-		Type:      storage.RecordRating,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Data:      data,
-	}
-	if s.node != nil {
-		rec.OwnerID = s.node.ID().String()
-		if sig, err := s.node.SignData(rec.ZumUnterschreiben()); err == nil {
-			rec.Signature = sig
-		}
-	}
-	if err := s.store.Put(rec); err != nil {
-		s.internalError(c, err)
-		return
-	}
-	s.drivePublish(rec)
-	c.JSON(http.StatusOK, gin.H{"ok": true})
-}
-
 // ── Bezahlung (R636) ────────────────────────────────────────────────────────
 // Zwei Wege, der Kunde entscheidet:
 //
@@ -1016,7 +966,7 @@ func (s *Server) driveLinkEscrow(c *gin.Context) {
 	var req struct {
 		EscrowID string `json:"escrow_id"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.EscrowID) == "" {
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.EscrowID) == "" || !zahlungsMuster.MatchString(strings.TrimSpace(req.EscrowID)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Escrow-Kennung fehlt."})
 		return
 	}
@@ -1027,8 +977,9 @@ func (s *Server) driveLinkEscrow(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	sig, pub := s.fahrtUnterschreiben(c, r, r.DriverFID)
 	if !s.driveIsOwner(rec) {
-		if s.driveForward(c, rec, "escrow", map[string]any{"escrow_id": req.EscrowID}) {
+		if s.driveForward(c, rec, "escrow", mitFahrtSig(map[string]any{"escrow_id": req.EscrowID}, sig, pub)) {
 			return
 		}
 	}
@@ -1043,6 +994,7 @@ func (s *Server) driveLinkEscrow(c *gin.Context) {
 	r.PaymentMode = "escrow"
 	r.EscrowID = strings.ToLower(strings.TrimSpace(req.EscrowID))
 	r.PaidFND = r.PriceFND // hinterlegter Betrag, wird nach der Fahrt ausgezahlt
+	r.bestaetigen(me, sig, pub)
 	s.driveSaveRide(rec, r)
 	s.driveNotify(r, "hinterlegt") // R645: fehlte auf dem lokalen Weg
 	c.JSON(http.StatusOK, gin.H{"ok": true, "ride": r})
@@ -1072,8 +1024,9 @@ func (s *Server) driveDirectPaid(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	sig, pub := s.fahrtUnterschreiben(c, r, r.DriverFID)
 	if !s.driveIsOwner(rec) {
-		if s.driveForward(c, rec, "paid", map[string]any{"amount_fnd": req.AmountFND, "tx": req.TxHash}) {
+		if s.driveForward(c, rec, "paid", mitFahrtSig(map[string]any{"amount_fnd": req.AmountFND, "tx": req.TxHash}, sig, pub)) {
 			return
 		}
 	}
@@ -1089,6 +1042,10 @@ func (s *Server) driveDirectPaid(c *gin.Context) {
 		r.PaidFND = r.PriceFND
 	}
 	r.EscrowID = strings.TrimSpace(req.TxHash) // Transaktion als Beleg
+	if !zahlungsMuster.MatchString(r.EscrowID) {
+		r.EscrowID = ""
+	}
+	r.bestaetigen(me, sig, pub)
 	s.driveSaveRide(rec, r)
 	if s.log != nil {
 		s.log.Info("Fahrt direkt bezahlt", zap.String("ride", r.ID), zap.Float64("fnd", r.PaidFND))
@@ -1116,8 +1073,9 @@ func (s *Server) driveCashPaid(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	sig, pub := s.fahrtUnterschreiben(c, r, r.DriverFID)
 	if !s.driveIsOwner(rec) {
-		if s.driveForward(c, rec, "cash", map[string]any{"amount_fnd": req.AmountFND}) {
+		if s.driveForward(c, rec, "cash", mitFahrtSig(map[string]any{"amount_fnd": req.AmountFND}, sig, pub)) {
 			return
 		}
 	}
@@ -1138,6 +1096,7 @@ func (s *Server) driveCashPaid(c *gin.Context) {
 		r.Status = "done"
 		r.DoneAt = &jetzt
 	}
+	r.bestaetigen(me, sig, pub)
 	s.driveSaveRide(rec, r)
 	s.driveNotify(r, "bezahlt") // R645: fehlte auf dem lokalen Weg
 	if s.log != nil {
@@ -1246,6 +1205,7 @@ func (s *Server) driveCleanupOnce() {
 	if s.store == nil {
 		return
 	}
+	s.belegeAufraeumen()
 	recs, err := s.store.List(storage.RecordRide)
 	if err != nil {
 		return

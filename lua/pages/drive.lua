@@ -91,6 +91,7 @@ return function()
     <div class="set-body">
       <!-- Karte der offenen Gesuche (R647): Abholort als Punkt, Einzelheiten
            beim Überfahren bzw. Antippen. -->
+      <div id="bewertbar"></div>
       <div id="gesuch-karte" class="drive-map" style="display:none"></div>
       <div id="gesuch-liste"><div class="empty-hint" data-empty="listings">Lade …</div></div>
     </div>
@@ -424,7 +425,7 @@ async function fuelleFahrerAuswahl(){
     const d = await r.json();
     sel.innerHTML = (d.drivers||[]).map(function(f){
       const bew = (f.rating && f.rating.count) ? (' · ★ ' + f.rating.avg) : '';
-      return '<option value="' + f.fid + '">' + (f.name || f.fid.slice(0,10)) +
+      return '<option value="' + f.fid + '">' + escHtml(f.name || f.fid.slice(0,10)) +
              ' · ' + (f.per_km_fnd||0).toFixed(2) + ' FND/km' + bew + '</option>';
     }).join('') || '<option value="">Noch keine Fahrer im Netz</option>';
   } catch(e) { sel.innerHTML = '<option value="">Fahrerliste nicht abrufbar</option>'; }
@@ -484,7 +485,24 @@ async function gesuchSenden(){
 }
 
 // ── Gesuche ───────────────────────────────────────────────────────────────
+// Abgeschlossene Fahrten verschwinden aus der Liste, bleiben aber 30 Tage
+// bewertbar (R1000).
+async function ladeBewertbar(){
+  const box = document.getElementById('bewertbar');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/v1/drive/bewertbar', {credentials:'same-origin'});
+    const l = r.ok ? ((await r.json()).fahrten || []) : [];
+    box.innerHTML = l.map(function(f){
+      return '<div class="ride-card"><div class="ride-top"><b>⭐ ' + escHtml(wer(f.name, f.fid)) + '</b>' +
+        '<span class="meta">' + escHtml(f.rolle) + ' · Fahrt vom ' + new Date(f.done_at * 1000).toLocaleDateString() + '</span></div>' +
+        '<div class="ride-actions"><button class="btn-sm" onclick="bewerten(\'' + escHtml(f.id) + '\')">' + escHtml(f.rolle) + ' bewerten</button></div></div>';
+    }).join('');
+  } catch(e) { box.innerHTML = ''; }
+}
+
 async function ladeGesuche(){
+  ladeBewertbar();
   const box = document.getElementById('gesuch-liste');
   try {
     const r = await fetch('/api/v1/drive/rides', {credentials:'same-origin'});
@@ -588,7 +606,7 @@ function aktionenFuer(g){
     if (g.payment_mode === 'direct' || g.payment_mode === 'cash') {
       aktionen = '<button class="btn-sm" onclick="rideAktion(\'' + g.id + '\',\'done\')">Erledigt</button>';
     } else if (g.escrow_id) {
-      aktionen = '<button class="btn-sm" onclick="freigeben(\'' + g.escrow_id + '\')">✓ Fahrt bestätigen und auszahlen</button>';
+      aktionen = '<button class="btn-sm" onclick="freigeben(\'' + g.escrow_id + '\',\'' + g.id + '\')">✓ Fahrt bestätigen und auszahlen</button>';
     } else {
       aktionen = '<button class="btn-sm btn-fnd" onclick="direktZahlen(\'' + g.id + '\')">Ƒ ' +
                  (g.price_fnd ? g.price_fnd.toFixed(2) + ' FND zahlen' : 'FND zahlen') + '</button>' +
@@ -610,7 +628,7 @@ function aktionenFuer(g){
   const gname = g.mine ? (g.driver_name || '') : (g.customer_name || '');
   if (gegen && g.status !== 'cancelled') {
     aktionen = '<button class="btn-sm" onclick="schreibeAn(\'' + gegen + '\',\'' +
-               String(gname).replace(/['\\]/g, '') + '\')">💬 Nachricht</button>' + aktionen;
+               String(gname).replace(/['"\\<>&]/g, '') + '\')">💬 Nachricht</button>' + aktionen;
   }
   return aktionen;
 }
@@ -622,7 +640,7 @@ function gesuchKarte(g){
   let ware = '';
   if (g.kind === 'goods' && g.goods) {
     const m = [g.goods.length_cm, g.goods.width_cm, g.goods.height_cm].filter(Boolean).join(' × ');
-    ware = '<div class="meta">Ware: ' + (g.goods.desc || '') +
+    ware = '<div class="meta">Ware: ' + escHtml(g.goods.desc || '') +
            (m ? ' · ' + m + ' cm' : '') + (g.goods.weight_kg ? ' · ' + g.goods.weight_kg + ' kg' : '') + '</div>';
   }
   const aktionen = aktionenFuer(g);
@@ -711,7 +729,7 @@ function wer(name, fid){
   return fid || 'unbekannt';
 }
 
-function escHtml(s){ return String(s||'').replace(/[<>&]/g, function(c){ return {'<':'&lt;','>':'&gt;','&':'&amp;'}[c]; }); }
+function escHtml(s){ return String(s||'').replace(/[<>&"']/g, function(c){ return {'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
 async function annehmen(id){
   const erg = await rideAktion(id, 'accept');
@@ -881,6 +899,7 @@ async function bewerten(id){
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
     alert('✓ Danke für die Bewertung.');
+    ladeBewertbar();
   } catch(e) { alert('✗ ' + e.message); }
 }
 
@@ -1067,13 +1086,15 @@ async function barQuittieren(id, vorschlag){
 }
 
 // Freigabe der Hinterlegung nach der Fahrt (Kunde).
-async function freigeben(escrowId){
+async function freigeben(escrowId, rideId){
   if (!confirm('Fahrt bestätigen? Danach wird der Betrag an den Fahrer ausgezahlt.')) return;
   try {
     const r = await fetch('/api/v1/escrow/' + encodeURIComponent(escrowId) + '/confirm',
       {method:'POST', credentials:'same-origin'});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    // R1000: Die Fahrt blieb danach für immer auf „vergeben“ stehen.
+    if (rideId) await rideAktion(rideId, 'done');
     ladeGesuche();
   } catch(e) { alert('✗ ' + e.message); }
 }

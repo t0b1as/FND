@@ -36,23 +36,22 @@ func TestFahrerUndFeedR995(t *testing.T) {
 	}
 	defer st.Close()
 	s := &Server{store: st, log: zap.NewNop()}
-	stern := func(id, wen string, n int) {
-		_ = st.Put(&storage.Record{ID: id, Type: storage.RecordRating, Data: map[string]any{"subject": wen, "stars": n}})
+	kunde, fahrer := r1000Konto(t, "k1"), r1000Konto(t, "f1")
+	stern := func(ride string, n int) {
+		_ = st.Put(r1000Satz(t, "ride:"+ride, kunde, fahrer, kunde, n, time.Now().Unix()))
 	}
-	stern("1", "0xAB", 5)
-	stern("2", "0xab", 4)
-	stern("3", "0xcd", 1)
-	if r := s.driverRating("0xAb"); r["count"] != 2 || r["avg"] != 4.5 {
+	stern("1", 5)
+	stern("2", 4)
+	if r := s.driverRating(fahrer.FundusID); r["count"] != 2 || r["avg"] != 4.5 {
 		t.Fatal(r)
 	}
-	stern("4", "0xab", 3)
-	if r := s.driverRating("0xab"); r["count"] != 3 || r["avg"] != 4.0 {
+	stern("4", 3)
+	if r := s.driverRating(strings.ToUpper(fahrer.FundusID)); r["count"] != 3 || r["avg"] != 4.0 {
 		t.Fatal("alter Stand", r)
 	}
 	if r := s.driverRating("0xee"); r["count"] != 0 {
 		t.Fatal(r)
 	}
-
 }
 
 // Der gemerkte Feed: gleiche Antwort wie frisch gelesen, Fälschungen fallen auf.

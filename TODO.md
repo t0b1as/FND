@@ -33,6 +33,15 @@ Chain-Roadmap (siehe FUNDUS-ROADMAP.md). Eingeteilt nach Verifizierbarkeit:
       der Sperre, 1 Arbeiter unter 1,5 GB RAM, HTML nur bis 768 KB auswerten,
       neue Arbeit weckt ruhende Arbeiter; Stand-Anzeige gibt nicht mehr auf.
 - [ ] **ROT:** Ursache „Stand nicht ladbar“ nach ~160 Seiten im Journal bestätigen.
+- [x] **R1000:** Fahrerbewertungen unterschrieben (`api/drive_beleg.go`).
+  - Fahrer unterschreibt beim Annehmen, Kunde beim Bezahlen/Abschließen/Bewerten; die Bewertung trägt beide Unterschriften. Ohne sie zählt sie nicht, Altbestand wird entfernt.
+  - Beleg (`fahr_beleg`, nur lokal) hält Fahrten 30 Tage bewertbar, auch wenn das Gesuch gelöscht ist.
+  - Bewertungen gehören jetzt zum Abgleich; Prüfer beim Speichern (`bewertungPruefen`).
+  - Kennungen fremder Fahrten/Fahrer und Dateinamen fremder Nodes werden in der Oberfläche nicht mehr ungeprüft eingesetzt (drive, files, groupbuy, partner, admin/WLAN).
+- [ ] Fahrerprofile und Gesuche tragen nur die Unterschrift des Nodes, nicht die des Kontos.
+- [x] **R999:** Treffpunkt zusätzlich über feste IP 185.103.193.128 (`tls/sni`, Zertifikat weiter gegen die Domain geprüft) – unabhängig vom DNS-Anbieter.
+  - Mehrere Adressen je Einstiegspunkt werden zusammengefasst; Namensauflösung beim Verbinden höchstens 4 s.
+  - Ändert sich die IP: `Einstiegspunkte` in `p2p/einstieg.go` und `bootstrap-peers.txt` anpassen.
 - [x] **R998:** Treffpunkt im Internet (`p2p/einstieg.go`).
   - Node mit gültigem Zertifikat nimmt Node-Verbindungen über seine Domain, Port 443, an (nginx: WebSocket auf „/“ → 127.0.0.1:4003) und vermittelt. Domain aus dem Zertifikat, `FUNDUS_P2P_DOMAIN` überschreibt („aus“ = nie).
   - Einstiegspunkt fest im Programm und in `bootstrap-peers.txt`; angewählt erst, wenn im Heimnetz nichts gefunden wurde.

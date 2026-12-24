@@ -303,6 +303,7 @@ func (s *Server) verzeichnisPruefungEinrichten() {
 	}
 	pruefer := map[storage.RecordType]func(neu, alt *storage.Record) bool{
 		storage.RecordKeyDir: keydirPruefen, storage.RecordEmailDir: emaildirPruefen, storage.RecordNewsletterAbo: nlAboPruefen,
+		storage.RecordRating: bewertungPruefen, // R1000
 	}
 	for t := range selbstPraefix {
 		pruefer[t] = selbstPruefen
@@ -313,6 +314,7 @@ func (s *Server) verzeichnisPruefungEinrichten() {
 	go func() {
 		defer func() { _ = recover() }()
 		time.Sleep(20 * time.Second)
+		s.altbewertungenEntfernen()
 		weg, bereinigt := 0, 0
 		for _, t := range []storage.RecordType{storage.RecordKeyDir, storage.RecordEmailDir, storage.RecordNewsletterAbo} {
 			recs, err := s.store.List(t)

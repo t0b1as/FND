@@ -37,6 +37,7 @@ const (
 	RecordRating         RecordType = "rating"            // Bewertung eines Handelspartners (an Escrow gebunden, signiert)
 	RecordDriver         RecordType = "driver"            // Fahrerprofil im Transportdienst Drive (R635)
 	RecordRide           RecordType = "ride"              // Fahrtgesuch im Transportdienst Drive (R635)
+	RecordFahrBeleg      RecordType = "fahr_beleg"        // NUR LOKAL: Unterschriften einer abgeschlossenen Fahrt, zum Bewerten (R1000)
 	RecordGroupBuy       RecordType = "groupbuy"          // Sammelbestellung (R696)
 	RecordHistSync       RecordType = "hist_sync"         // Verlaufsabgleich zwischen den eigenen Nodes (verschlüsselt)
 	RecordPurchase       RecordType = "purchase"          // Kaufvermerk je Escrow (Menge, Übergabe, Versandkosten)
@@ -771,6 +772,9 @@ var PublicRecordTypes = []RecordType{
 	// Gesuche sehen und Fahrer auf der Karte finden können.
 	RecordDriver,
 	RecordRide,
+	// Bewertungen (R1000): Bisher nur im Moment des Abgebens verteilt – ein Node,
+	// der gerade aus war, bekam sie nie. Echt nur mit Unterschrift des Bewertenden.
+	RecordRating,
 	// Sammelbestellungen (R696): öffentlich, damit Nachbarn sie überhaupt
 	// finden und mitbestellen können.
 	RecordGroupBuy,
@@ -818,7 +822,7 @@ func (s *Store) ListAllPublic() ([]*Record, error) {
 var netzTypen = func() map[RecordType]bool {
 	m := map[RecordType]bool{
 		RecordContacts: true, RecordEmailDir: true, RecordKeyDir: true,
-		RecordRating: true, RecordBackupPtr: true, RecordFeedGroups: true,
+		RecordBackupPtr: true, RecordFeedGroups: true,
 	}
 	for _, t := range PublicRecordTypes {
 		m[t] = true

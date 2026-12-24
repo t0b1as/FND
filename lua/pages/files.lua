@@ -496,7 +496,7 @@ async function handleFolderUpload(files) {
   const id = 'fold-' + Date.now();
   list.insertAdjacentHTML('beforeend', `
     <div class="upload-item" id="${id}">
-      <span class="name">📁 ${folderName}</span>
+      <span class="name">📁 ${hE(folderName)}</span>
       <span class="size">${files.length} ${FT.files_word}</span>
       <div class="prog"><div class="prog-bar" id="${id}-bar" style="width:0%%"></div></div>
       <span class="hash" id="${id}-stat">0/${files.length}</span>
@@ -566,7 +566,7 @@ async function uploadFile(file, password, redundancy) {
   const willEncrypt = !!password;
   list.insertAdjacentHTML('beforeend', `
     <div class="upload-item" id="${id}">
-      <span class="name">${willEncrypt ? '🔒 ' : ''}${file.name}</span>
+      <span class="name">${willEncrypt ? '🔒 ' : ''}${hE(file.name)}</span>
       <span class="size">${fmtSize(file.size)}</span>
       <div class="prog"><div class="prog-bar" id="${id}-bar" style="width:0%%"></div></div>
       <span class="hash" id="${id}-hash">${willEncrypt ? 'verschlüsseln…' : 'hochladen…'}</span>
@@ -633,7 +633,7 @@ async function loadFilesShared() {
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
     sid = d.search_id; add(d.hits);
     if (window._fmFiles.length) renderFileList();
-  } catch(e) { list.innerHTML = '<div class="empty-hint">Freigaben nicht abrufbar: ' + e.message + '</div>'; return; }
+  } catch(e) { list.innerHTML = '<div class="empty-hint">Freigaben nicht abrufbar: ' +hE(e.message)+ '</div>'; return; }
   for (let i = 0; i < 6; i++) {
     await new Promise(function(res){ setTimeout(res, 1500); });
     try {
@@ -745,13 +745,13 @@ function renderFileList() {
       const cnt = f.count || 0;
       return `
     <div class="file-row">
-      <span class="fname" title="${(nm||'').replace(/"/g,'&quot;')}" style="cursor:pointer;color:var(--green)" onclick="openFolder('${f.hash}','${nm.replace(/'/g,"")}')">📁 ${nm}</span>
+      <span class="fname" title="${hE(nm)}" style="cursor:pointer;color:var(--green)" onclick="openFolder('${jsA(f.hash)}','${jsA(nm)}')">📁 ${hE(nm)}</span>
       <span class="fsize">${fmtSize(f.size||0)}</span>
       <span class="fhash">${cnt} ${FT.files_word||'Dateien'}</span>
       <span class="fredundancy" style="font-size:12px;color:var(--muted)">📦</span>
       <div class="fbtns">
-        <button class="btn-sm" onclick="openFolder('${f.hash}','${nm.replace(/'/g,"")}')" aria-label="Öffnen">↗</button>
-        <button class="btn-sm btn-danger" onclick="deleteFile('${f.hash}')" aria-label="Schließen">✕</button>
+        <button class="btn-sm" onclick="openFolder('${jsA(f.hash)}','${jsA(nm)}')" aria-label="Öffnen">↗</button>
+        <button class="btn-sm btn-danger" onclick="deleteFile('${jsA(f.hash)}')" aria-label="Schließen">✕</button>
       </div>
     </div>`;
     }
@@ -765,14 +765,14 @@ function renderFileList() {
     const inPartner = !!(window._fmPartner && window._fmPartner.has(String(f.hash||'').toLowerCase()));
     return `
     <div class="file-row${inPartner ? ' fm-partner' : ''}">
-      <span class="fname${mk ? ' fm-media' : ''}"${mk ? ` onclick="fmOpenMedia('${f.hash}')"` : ''} title="${(nm||'').replace(/"/g,'&quot;')}${inPartner ? ' – im Partnerprofil verwendet' : ''}${mk ? ' – klicken zum Anzeigen' : ''}">${inPartner ? '<span class="fm-partner-tag">💞 Partner</span> ' : ''}${mk ? (mk === 'image' ? '🖼 ' : mk === 'audio' ? '♪ ' : '▶ ') : ''}${disp}</span>
+      <span class="fname${mk ? ' fm-media' : ''}"${mk ? ` onclick="fmOpenMedia('${jsA(f.hash)}')"` : ''} title="${hE(nm)}${inPartner ? ' – im Partnerprofil verwendet' : ''}${mk ? ' – klicken zum Anzeigen' : ''}">${inPartner ? '<span class="fm-partner-tag">💞 Partner</span> ' : ''}${mk ? (mk === 'image' ? '🖼 ' : mk === 'audio' ? '♪ ' : '▶ ') : ''}${hE(disp)}</span>
       <span class="fsize">${fmtSize(f.size||0)}</span>
-      <span class="fhash" style="cursor:pointer" title="${FT.copy_hash_hint||'Klicken zum Kopieren'}" onclick="copyHash('${f.hash||''}')">${(f.hash||'').slice(0,14)}…</span>
+      <span class="fhash" style="cursor:pointer" title="${FT.copy_hash_hint||'Klicken zum Kopieren'}" onclick="copyHash('${jsA(f.hash||'')}')">${hE((f.hash||'').slice(0,14))}…</span>
       <span class="fredundancy" id="${rid}" style="color:var(--muted);font-size:12px" title="${RO ? 'Quelle' : FT.redundancy_col}">${RO ? (f.from_peer === 'local' ? 'dieser Node' : '…' + String(f.from_peer||'').slice(-6)) : '·'}</span>
       <div class="fbtns">
-        ${RO ? '' : `<button class="${shareCls}" onclick="toggleShare('${f.hash}','${nm.replace(/'/g,"")}',${f.size||0},'${(f.mime_type||"")}',${isEnc},${shared})" title="${shared?FT.unshare:FT.make_findable}">${shared?'✅':'🔗'}</button>`}
-        <button class="btn-sm" onclick="downloadFile('${f.hash}','${nm.replace(/'/g,"")}')" aria-label="Herunterladen">↓</button>
-        ${RO ? '' : `<button class="btn-sm btn-danger" onclick="deleteFile('${f.hash}')" aria-label="Schließen">✕</button>`}
+        ${RO ? '' : `<button class="${shareCls}" onclick="toggleShare('${jsA(f.hash)}','${jsA(nm)}',${f.size||0},'${jsA(f.mime_type||"")}',${isEnc},${shared})" title="${shared?FT.unshare:FT.make_findable}">${shared?'✅':'🔗'}</button>`}
+        <button class="btn-sm" onclick="downloadFile('${jsA(f.hash)}','${jsA(nm)}')" aria-label="Herunterladen">↓</button>
+        ${RO ? '' : `<button class="btn-sm btn-danger" onclick="deleteFile('${jsA(f.hash)}')" aria-label="Schließen">✕</button>`}
       </div>
     </div>`;
   }).join('');
@@ -816,19 +816,19 @@ function renderFolderView() {
   });
   // Breadcrumb aufbauen.
   const parts = cur.split('/').filter(Boolean);
-  let crumb = `<span style="cursor:pointer;color:var(--green)" onclick="closeFolder()">📁 ${nav.name}</span>`;
+  let crumb = `<span style="cursor:pointer;color:var(--green)" onclick="closeFolder()">📁 ${hE(nav.name)}</span>`;
   let acc = '';
   parts.forEach((p, i) => {
     acc += p + '/';
     const a = acc;
-    crumb += ' / <span style="cursor:pointer;color:var(--green)" onclick="folderGoto(\''+a.replace(/'/g,"")+'\')">'+p+'</span>';
+    crumb += ' / <span style="cursor:pointer;color:var(--green)" onclick="folderGoto(\''+jsA(a)+'\')">'+hE(p)+'</span>';
   });
   let html = '<div class="file-row file-head"><span style="flex:1">'+crumb+'</span>'+
     '<button class="btn-sm" onclick="closeFolder()">✕ '+(FT.close||'Schließen')+'</button></div>';
   // Unterordner zuerst.
   Array.from(dirs).sort().forEach(d => {
-    const sub = (cur + d + '/').replace(/'/g,"");
-    html += '<div class="file-row"><span class="fname" style="cursor:pointer;color:var(--green)" onclick="folderGoto(\''+sub+'\')">📁 '+d+'</span>'+
+    const sub = cur + d + '/';
+    html += '<div class="file-row"><span class="fname" style="cursor:pointer;color:var(--green)" onclick="folderGoto(\''+jsA(sub)+'\')">📁 '+hE(d)+'</span>'+
       '<span class="fsize"></span><span class="fhash"></span><span class="fredundancy"></span><div class="fbtns"></div></div>';
   });
   // Dann Dateien.
@@ -837,13 +837,13 @@ function renderFolderView() {
   filesHere.forEach(f => {
     const mk = fmKind(f.name, f.mime_type);
     html += '<div class="file-row"><span class="fname' + (mk ? ' fm-media' : '') + '"' +
-      (mk ? ' onclick="fmOpenMedia(\'' + f.hash + '\',true)"' : '') +
-      ' title="'+f.name.replace(/"/g,'&quot;')+'">' +
-      (mk ? (mk === 'image' ? '🖼 ' : mk === 'audio' ? '♪ ' : '▶ ') : '') + f.name+'</span>'+
+      (mk ? ' onclick="fmOpenMedia(\'' +jsA(f.hash)+ '\',true)"' : '') +
+      ' title="'+hE(f.name)+'">' +
+      (mk ? (mk === 'image' ? '🖼 ' : mk === 'audio' ? '♪ ' : '▶ ') : '') + hE(f.name)+'</span>'+
       '<span class="fsize">'+fmtSize(f.size||0)+'</span>'+
-      '<span class="fhash">'+(f.hash||'').slice(0,16)+'…</span>'+
+      '<span class="fhash">'+hE((f.hash||'').slice(0,16))+'…</span>'+
       '<span class="fredundancy"></span>'+
-      '<div class="fbtns"><button class="btn-sm" onclick="downloadFile(\''+f.hash+'\',\''+f.name.replace(/'/g,"")+'\')" aria-label="Herunterladen">↓</button></div></div>';
+      '<div class="fbtns"><button class="btn-sm" onclick="downloadFile(\''+jsA(f.hash)+'\',\''+jsA(f.name)+'\')" aria-label="Herunterladen">↓</button></div></div>';
   });
   list.innerHTML = html;
 }
@@ -1171,7 +1171,7 @@ async function fileSearch() {
       }, 1500);
     }
   } catch(e) {
-    box.innerHTML = '<div class="empty-hint">' + FT.error_word + ': ' + e.message + '</div>';
+    box.innerHTML = '<div class="empty-hint">' + FT.error_word + ': ' +hE(e.message)+ '</div>';
   }
 }
 
@@ -1194,11 +1194,11 @@ function renderFsResults(hits) {
     const icon = mk ? (mk === 'image' ? '🖼 ' : mk === 'audio' ? '♪ ' : '▶ ') : '';
     return '<div class="file-row">'
       + '<span class="fname' + (mk ? ' fm-media' : '') + '"'
-      + (mk ? ' onclick="fsOpenMedia(\'' + h.hash + '\')" title="klicken zum Anzeigen"' : '')
-      + '>' + icon + lock + nm + '</span>'
+      + (mk ? ' onclick="fsOpenMedia(\'' +jsA(h.hash)+ '\')" title="klicken zum Anzeigen"' : '')
+      + '>' + icon + lock + hE(nm) + '</span>'
       + '<span class="fsize">' + fmtSize(h.size||0) + '</span>'
       + '<span class="fhash">' + src + '</span>'
-      + '<div class="fbtns"><button class="btn-sm btn-prim" onclick="downloadFile(\'' + h.hash + '\',\'' + nm.replace(/'/g,"") + '\',\'' + ((h.from_peer && h.from_peer !== 'local') ? h.from_peer : '') + '\')" aria-label="Herunterladen">↓</button></div>'
+      + '<div class="fbtns"><button class="btn-sm btn-prim" onclick="downloadFile(\'' +jsA(h.hash)+ '\',\'' + jsA(nm) + '\',\'' + jsA((h.from_peer && h.from_peer !== 'local') ? h.from_peer : '') + '\')" aria-label="Herunterladen">↓</button></div>'
       + '</div>';
   }).join('');
 }
@@ -1234,7 +1234,6 @@ async function loadDrivesOffer(){
     minEl.style.color = totalGb>=minGb ? 'var(--grn)' : 'var(--red)';
     const list=document.getElementById('drives-offer-list');
     list.innerHTML=d.volumes.map(function(v){
-      const pathEsc=(v.path||'').replace(/'/g,"\\'");
       // Obergrenze = freier Speicher + eigenes Angebot. Man kann nicht mehr
       // anbieten, als physisch frei ist (die eigenen bereits angebotenen GB zählen
       // dazu, da sie den freien Platz nicht wirklich belegen).
@@ -1268,7 +1267,7 @@ async function loadDrivesOffer(){
         '<div style="display:flex;align-items:center;gap:8px;margin-top:4px">'+
         '<input type="range" min="'+minGb+'" max="'+maxGb+'" step="1" value="'+curGb+'" '+
         'style="flex:1" oninput="this.nextElementSibling.textContent=this.value+\' GB\'" '+
-        'onchange="setDriveOffer(\''+pathEsc+'\',this.value)">'+
+        'onchange="setDriveOffer(\''+jsA(v.path||'')+'\',this.value)">'+
         '<span class="drive-offer-val" style="width:64px;text-align:right;font-size:12px">'+offer+' GB</span>'+
         '<span style="width:40px;color:var(--muted);font-size:11px">'+pct+'%%</span>'+
         '</div></div>';
@@ -1321,7 +1320,7 @@ async function loadMountableDrives(){
         const name=escapeHtmlF((dr.mount_point||dr.device||'').split('/').pop()||dr.device);
         return '<div class="drive-offer-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'+
           '<span style="font-size:13px">💾 '+name+' <span style="color:var(--muted);font-size:11px">('+escapeHtmlF(dr.fs_type||'')+')</span></span>'+
-          '<button class="btn-sm btn-prim" onclick="mountDriveForFundus(\''+dr.uuid+'\',this)">'+
+          '<button class="btn-sm btn-prim" onclick="mountDriveForFundus(\''+jsA(dr.uuid)+'\',this)">'+
           (FT.drives_mount_btn||'Für Fundus einbinden')+'</button></div>';
       }).join('');
   }catch(e){ box.innerHTML=''; }
@@ -1395,6 +1394,11 @@ async function setDriveOffer(path, gb){
   }catch(e){ msg.textContent='✗ '+e.message; msg.style.color='var(--red)'; }
 }
 
+// R1000: Namen kommen von fremden Nodes. hE für Text und Attribute, jsA für
+// Zeichenketten in onclick="…('…')" – der Name bleibt dabei unverändert (vorher
+// fielen Apostrophe weg, solche Dateien ließen sich nicht öffnen).
+function hE(t){ return String(t==null?'':t).replace(/[&<>"']/g, function(c){ return '&#'+c.charCodeAt(0)+';'; }); }
+function jsA(t){ return String(t==null?'':t).replace(/[^\w .,:;\/?=+()@~\u00a0-\uffff-]|[\u2028\u2029]/g, function(c){ return '\\u'+('000'+c.charCodeAt(0).toString(16)).slice(-4); }); }
 function escapeHtmlF(s){
   if(s==null) return '';
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -1515,7 +1519,7 @@ async function loadDirShares() {
       const dirs = (s.dirs||[]).map(function(dr){return dr.local_path;}).join(', ');
       const sid = s.id || s.share_id;
       return '<div class="file-row" style="grid-template-columns:1fr auto">'+
-        '<span class="fname" style="cursor:pointer;color:var(--green)" onclick="openShare(\''+sid+'\',\''+(s.name||'').replace(/\'/g,"")+'\')" title="'+dirs+'">\ud83d\udcc2 '+(s.name||'')+'</span>'+
+        '<span class="fname" style="cursor:pointer;color:var(--green)" onclick="openShare(\''+jsA(sid)+'\',\''+jsA(s.name||'')+'\')" title="'+hE(dirs)+'">\ud83d\udcc2 '+hE(s.name)+'</span>'+
         // R777: Umfang anzeigen. Die Zahlen liegen in der Antwort bereits vor
         // (total_size_bytes, total_files) und wurden nur nie dargestellt.
         // "85 GB in 3677 Dateien" sagt mehr als eine nackte Anzahl.
@@ -1526,7 +1530,7 @@ async function loadDirShares() {
         // R725: Netzlaufwerk-Zugang schon in der LISTE anbieten – man muss die
         // Freigabe dafür nicht erst öffnen.
         '<span>'+
-        '<button class="btn-sm btn-danger" onclick="deleteDirShare(\''+sid+'\')" title="Freigabe entfernen">\u2717</button></span></div>';
+        '<button class="btn-sm btn-danger" onclick="deleteDirShare(\''+jsA(sid)+'\')" title="Freigabe entfernen">\u2717</button></span></div>';
     }).join('');
   } catch(e) {
     const box = document.getElementById('share-dir-list');
@@ -1555,9 +1559,9 @@ async function renderShareView() {
     const items = Array.isArray(d.entries) ? d.entries
                 : (Array.isArray(d.items) ? d.items : []);
     const parts = nav.path.split('/').filter(Boolean);
-    let crumb = '<span style="cursor:pointer;color:var(--green)" onclick="closeShareView()">\ud83d\udcc2 '+nav.name+'</span>';
+    let crumb = '<span style="cursor:pointer;color:var(--green)" onclick="closeShareView()">\ud83d\udcc2 '+hE(nav.name)+'</span>';
     let acc='';
-    parts.forEach(function(p){ acc+=p+'/'; const a=acc; crumb+=' / <span style="cursor:pointer;color:var(--green)" onclick="shareGoto(\''+a.replace(/\'/g,"")+'\')">'+p+'</span>'; });
+    parts.forEach(function(p){ acc+=p+'/'; const a=acc; crumb+=' / <span style="cursor:pointer;color:var(--green)" onclick="shareGoto(\''+jsA(a)+'\')">'+hE(p)+'</span>'; });
     // R721: Hochladen nur anbieten, wenn die Freigabe auch beschreibbar ist.
     // Ein Knopf, der dann an der Zugriffsregel scheitert, ist schlimmer als
     // keiner – man sucht den Fehler bei sich.
@@ -1565,16 +1569,16 @@ async function renderShareView() {
     let html = '<div class="file-row file-head" style="grid-template-columns:1fr auto"><span>'+crumb+'</span>'+
       '<span>'+
       (darfSchreiben
-        ? '<button class="btn-sm btn-prim" onclick="shareUploadDialog(\''+nav.id+'\',\''+
-          nav.path.replace(/'/g,"")+'\')" aria-label="Datei hochladen">\u2b06 Hochladen</button> '
+        ? '<button class="btn-sm btn-prim" onclick="shareUploadDialog(\''+jsA(nav.id)+'\',\''+
+          jsA(nav.path)+'\')" aria-label="Datei hochladen">\u2b06 Hochladen</button> '
         : '')+
-      '<button class="btn-sm" onclick="mirrorShare(\''+nav.id+'\',\''+nav.path.replace(/\'/g,"")+'\')">\u2b07 Spiegeln</button> '+
+      '<button class="btn-sm" onclick="mirrorShare(\''+jsA(nav.id)+'\',\''+jsA(nav.path)+'\')">\u2b07 Spiegeln</button> '+
       '<button class="btn-sm" onclick="closeShareView()">\u2717</button></span></div>';
     items.forEach(function(it){
       const isDir = it.is_dir || it.IsDir; const nm = it.name || it.Name;
       const vp = (nav.path ? nav.path + '/' : '') + nm;
       if (isDir) {
-        html += '<div class="file-row" style="grid-template-columns:1fr"><span class="fname" style="cursor:pointer;color:var(--green)" onclick="shareGoto(\''+vp.replace(/\'/g,"")+'\')">\ud83d\udcc1 '+nm+'</span></div>';
+        html += '<div class="file-row" style="grid-template-columns:1fr"><span class="fname" style="cursor:pointer;color:var(--green)" onclick="shareGoto(\''+jsA(vp)+'\')">\ud83d\udcc1 '+hE(nm)+'</span></div>';
       } else {
         // R714: Bilder, Videos und Textdateien direkt anzeigen statt nur
         // herunterladen. Der Name ist jetzt anklickbar; der Pfeil daneben
@@ -1584,8 +1588,8 @@ async function renderShareView() {
         html += '<div class="file-row" style="grid-template-columns:1fr auto auto auto;gap:8px">'+
           (ansehbar
             ? '<span class="fname" style="cursor:pointer;color:var(--green)" onclick="shareAnsehen(\''+
-              url.replace(/'/g,"")+'\',\''+nm.replace(/'/g,"")+'\')">'+shareIcon(nm)+' '+nm+'</span>'
-            : '<span class="fname">'+nm+'</span>')+
+              jsA(url)+'\',\''+jsA(nm)+'\')">'+shareIcon(nm)+' '+hE(nm)+'</span>'
+            : '<span class="fname">'+hE(nm)+'</span>')+
           '<span class="meta" style="font-size:11px;white-space:nowrap">'+
             (it.size ? fmtSize(it.size) : '')+'</span>'+
           // R720: Bei Videos eine Abspiel-Verknüpfung anbieten. Der Node liefert
@@ -1594,14 +1598,14 @@ async function renderShareView() {
           // R773: Abspiel-Knopf entfallen; Office-Formate bleiben.
           (appFuer(nm)
             ? '<button class="btn-sm" onclick="inAppOeffnen(\''+
-              url.replace('/dl/', '/playlist/')+'\',\''+nm.replace(/'/g,"")+'\')" '+
+              jsA(url.replace('/dl/', '/playlist/'))+'\',\''+jsA(nm)+'\')" '+
               'title="In der zugehörigen Anwendung öffnen" '+
               'aria-label="In Anwendung öffnen">\u2197</button>' : '')+
-          '<button class="btn-sm" onclick="dateiHolenMitFortschritt(\''+url+'?dl=1\',\''+nm.replace(/'/g,"")+'\','+(it.size||0)+')" aria-label="Herunterladen">\u2193</button></div>';
+          '<button class="btn-sm" onclick="dateiHolenMitFortschritt(\''+jsA(url+'?dl=1')+'\',\''+jsA(nm)+'\','+(Number(it.size)||0)+')" aria-label="Herunterladen">\u2193</button></div>';
       }
     });
     box.innerHTML = html;
-  } catch(e) { box.innerHTML = '<div class="empty-hint">Fehler: '+e.message+'</div>'; }
+  } catch(e) { box.innerHTML = '<div class="empty-hint">Fehler: '+hE(e.message)+'</div>'; }
 }
 // ── Dateien aus einer Freigabe direkt ansehen (R714) ─────────────────────
 // Die Freigabe liefert echte URLs mit Bereichsabfragen, deshalb genügt ein
@@ -1821,18 +1825,18 @@ function shareAnsehenFenster(url, name){
   // weil der alte /dl bei 64 MB abschnitt (R718) – das gilt unabhängig vom
   // Format und auch für Bilder und PDF.
   const quelle = fremd ? url.replace('/dl?path=', '/stream?path=') : url;
-  if (art === 'bild')       inhalt = '<img src="'+quelle+'" alt="'+name+'">';
+  if (art === 'bild')       inhalt = '<img src="'+hE(quelle)+'" alt="'+hE(name)+'">';
   else if (art === 'video')
-    inhalt = '<video src="'+quelle+'" controls autoplay playsinline></video>'+
+    inhalt = '<video src="'+hE(quelle)+'" controls autoplay playsinline></video>'+
     '<div class="sv-hinweis" style="display:none">Wiedergabe nicht möglich. ' +
     'Wenn die Datei umgepackt werden muss, braucht der Node daf\u00fcr ffmpeg; ' +
     'bei exotischen Codecs (etwa HEVC in manchen Browsern) hilft auch das nicht. ' +
     'Der Pfeil oben l\u00e4dt die Datei herunter.</div>';
-  else if (art === 'ton')   inhalt = '<audio src="'+quelle+'" controls autoplay></audio>';
-  else if (art === 'pdf')   inhalt = '<iframe src="'+quelle+'" title="'+name+'"></iframe>';
+  else if (art === 'ton')   inhalt = '<audio src="'+hE(quelle)+'" controls autoplay></audio>';
+  else if (art === 'pdf')   inhalt = '<iframe src="'+hE(quelle)+'" title="'+hE(name)+'"></iframe>';
   else                      inhalt = '<pre class="sv-text">lade \u2026</pre>';
-  ov.innerHTML = '<div class="sv-box"><div class="sv-kopf"><strong>'+name+'</strong>'+
-    '<span><a class="btn-sm" href="'+url+'" download aria-label="Herunterladen">\u2193</a> '+
+  ov.innerHTML = '<div class="sv-box"><div class="sv-kopf"><strong>'+hE(name)+'</strong>'+
+    '<span><a class="btn-sm" href="'+hE(url)+'" download aria-label="Herunterladen">\u2193</a> '+
     '<button class="btn-sm" aria-label="Schlie\u00dfen">\u2717</button></span></div>'+
     '<div class="sv-inhalt">'+inhalt+'</div></div>';
   document.body.appendChild(ov);
@@ -1970,7 +1974,7 @@ async function mirrorShare(shareID, subPath) {
       body: JSON.stringify({ sub_path: subPath || '', target: target })
     });
     const d = await r.json();
-    if (r.ok && d.ok) { box.innerHTML = '<div class="empty-hint" style="color:var(--grn)">\u2713 '+(d.count||0)+' Dateien gespiegelt nach '+target+'</div>'; }
+    if (r.ok && d.ok) { box.innerHTML = '<div class="empty-hint" style="color:var(--grn)">\u2713 '+(d.count||0)+' Dateien gespiegelt nach '+hE(target)+'</div>'; }
     else { box.innerHTML = old; alert('\u2717 ' + (d.error || 'Spiegelung fehlgeschlagen')); }
   } catch(e) { box.innerHTML = old; alert('\u2717 ' + e.message); }
 }
@@ -2014,10 +2018,10 @@ async function loadNetworkShares(silent) {
         const pid = (p.peer_id||'');
         const pidShort = pid.slice(0,12);
         html += '<div class="file-row" style="grid-template-columns:1fr auto">'+
-          '<span class="fname" style="cursor:pointer;color:var(--green)" onclick="openRemoteShare(\''+pid+'\',\''+(s.id||'')+'\',\''+(s.name||'?').replace(/'/g,"")+'\')" title="Node '+pidShort+'…">🌐 '+(s.name||'?')+' <span class="meta" style="font-size:10px">('+(s.size_bytes ? fmtSize(s.size_bytes)+', ' : '')+(s.files||0)+' '+(FT.files_word||'Dateien')+')</span></span>'+
+          '<span class="fname" style="cursor:pointer;color:var(--green)" onclick="openRemoteShare(\''+jsA(pid)+'\',\''+jsA(s.id||'')+'\',\''+jsA(s.name||'?')+'\')" title="Node '+hE(pidShort)+'…">🌐 '+hE(s.name||'?')+' <span class="meta" style="font-size:10px">('+(s.size_bytes ? fmtSize(s.size_bytes)+', ' : '')+(Number(s.files)||0)+' '+(FT.files_word||'Dateien')+')</span></span>'+
           '<span>'+
 
-          '<button class="btn-sm" onclick="openRemoteShare(\''+pid+'\',\''+(s.id||'')+'\',\''+(s.name||'?').replace(/'/g,"")+'\')" aria-label="Öffnen">↗</button></span></div>';
+          '<button class="btn-sm" onclick="openRemoteShare(\''+jsA(pid)+'\',\''+jsA(s.id||'')+'\',\''+jsA(s.name||'?')+'\')" aria-label="Öffnen">↗</button></span></div>';
       });
     });
     // R713: Den Stand sichtbar machen. Bisher stand entweder eine Liste da oder
@@ -2038,7 +2042,7 @@ async function loadNetworkShares(silent) {
             ? '\u26a0 ' + gezaehlt + ' Freigabe(n) gemeldet, aber keine darstellbar – ' +
               'bitte melden, das ist ein Fehler hier im Browser.'
             : (FT.net_shares_none||'Keine Netz-Freigaben')) + '</div>');
-  } catch(e) { box.innerHTML = '<div class="empty-hint">Fehler: '+e.message+'</div>'; }
+  } catch(e) { box.innerHTML = '<div class="empty-hint">Fehler: '+hE(e.message)+'</div>'; }
 }
 
 window._remoteNav = null;
@@ -2053,12 +2057,12 @@ async function renderRemoteShareView() {
   try {
     const url = '/api/v1/shares/remote/'+nav.peer+'/'+nav.share+'/ls?path='+encodeURIComponent(nav.path);
     const r = await fetch(url); const d = await r.json();
-    if (d.error) { box.innerHTML = '<div class="empty-hint">'+d.error+'</div>'; return; }
+    if (d.error) { box.innerHTML = '<div class="empty-hint">'+hE(d.error)+'</div>'; return; }
     const items = Array.isArray(d.entries) ? d.entries : [];   // R709
     const parts = nav.path.split('/').filter(Boolean);
-    let crumb = '<span style="cursor:pointer;color:var(--green)" onclick="closeRemoteShare()">\ud83c\udf10 '+nav.name+'</span>';
+    let crumb = '<span style="cursor:pointer;color:var(--green)" onclick="closeRemoteShare()">\ud83c\udf10 '+hE(nav.name)+'</span>';
     let acc='';
-    parts.forEach(function(p){ acc+=p+'/'; const a=acc; crumb+=' / <span style="cursor:pointer;color:var(--green)" onclick="remoteGoto(\''+a.replace(/\'/g,"")+'\')">'+p+'</span>'; });
+    parts.forEach(function(p){ acc+=p+'/'; const a=acc; crumb+=' / <span style="cursor:pointer;color:var(--green)" onclick="remoteGoto(\''+jsA(a)+'\')">'+hE(p)+'</span>'; });
     let html = '<div class="file-row file-head" style="grid-template-columns:1fr auto"><span>'+crumb+'</span>'+
       '<span><button class="btn-sm" onclick="mirrorRemoteShare()">\u2b07 Spiegeln</button> '+
       '<button class="btn-sm" onclick="closeRemoteShare()">\u2717</button></span></div>';
@@ -2066,7 +2070,7 @@ async function renderRemoteShareView() {
       const isDir = it.is_dir || it.IsDir; const nm = it.name || it.Name;
       const vp = (nav.path ? nav.path + '/' : '') + nm;
       if (isDir) {
-        html += '<div class="file-row" style="grid-template-columns:1fr"><span class="fname" style="cursor:pointer;color:var(--green)" onclick="remoteGoto(\''+vp.replace(/\'/g,"")+'\')">\ud83d\udcc1 '+nm+'</span></div>';
+        html += '<div class="file-row" style="grid-template-columns:1fr"><span class="fname" style="cursor:pointer;color:var(--green)" onclick="remoteGoto(\''+jsA(vp)+'\')">\ud83d\udcc1 '+hE(nm)+'</span></div>';
       } else {
         // R714: auch bei FREMDEN Freigaben direkt ansehen – dieselbe Funktion,
         // nur eine andere Adresse. Sonst ginge es nur bei den eigenen, und
@@ -2075,8 +2079,8 @@ async function renderRemoteShareView() {
         html += '<div class="file-row" style="grid-template-columns:1fr auto auto auto;gap:8px">'+
           (istAnsehbar(nm)
             ? '<span class="fname" style="cursor:pointer;color:var(--green)" onclick="shareAnsehen(\''+
-              rurl.replace(/'/g,"")+'\',\''+nm.replace(/'/g,"")+'\')">'+shareIcon(nm)+' '+nm+'</span>'
-            : '<span class="fname">'+nm+'</span>')+
+              jsA(rurl)+'\',\''+jsA(nm)+'\')">'+shareIcon(nm)+' '+hE(nm)+'</span>'
+            : '<span class="fname">'+hE(nm)+'</span>')+
           '<span class="meta" style="font-size:11px;white-space:nowrap">'+
             (it.size ? fmtSize(it.size) : '')+'</span>'+
           // R725: Die Knöpfe fehlten in der NETZansicht – also genau dort, wo
@@ -2086,7 +2090,7 @@ async function renderRemoteShareView() {
           // R773: wie oben – kein Abspieler mehr, Office bleibt.
           (appFuer(nm)
             ? '<button class="btn-sm" onclick="inAppOeffnen(\''+
-              rurl.replace('/dl?path=', '/playlist?path=')+'\',\''+nm.replace(/'/g,"")+'\')" '+
+              jsA(rurl.replace('/dl?path=', '/playlist?path='))+'\',\''+jsA(nm)+'\')" '+
               'title="In der zugehörigen Anwendung öffnen" '+
               'aria-label="In Anwendung öffnen">\u2197</button>' : '')+
           // R774: Download über den STRÖMENDEN Weg, nicht über /dl.
@@ -2098,12 +2102,12 @@ async function renderRemoteShareView() {
           //
           // /stream holt abschnittsweise (R718) und kennt keine Obergrenze.
           '<button class="btn-sm" onclick="dateiHolenMitFortschritt(\''+
-          rurl.replace('/dl?path=', '/stream?path=')+'&dl=1\',\''+nm.replace(/'/g,"")+'\','+(it.size||0)+')" '+
+          jsA(rurl.replace('/dl?path=', '/stream?path=')+'&dl=1')+'\',\''+jsA(nm)+'\','+(Number(it.size)||0)+')" '+
           'aria-label="Herunterladen">\u2193</button></div>';
       }
     });
     box.innerHTML = html;
-  } catch(e) { box.innerHTML = '<div class="empty-hint">Fehler: '+e.message+'</div>'; }
+  } catch(e) { box.innerHTML = '<div class="empty-hint">Fehler: '+hE(e.message)+'</div>'; }
 }
 function remoteGoto(path){ if(window._remoteNav){ window._remoteNav.path=path; renderRemoteShareView(); } }
 function closeRemoteShare(){ window._remoteNav=null; loadNetworkShares(); }
@@ -2119,9 +2123,9 @@ async function mirrorRemoteShare() {
       body: JSON.stringify({ sub_path: nav.path || '', target: target })
     });
     const d = await r.json();
-    if (r.ok && d.ok) { box.innerHTML = '<div class="empty-hint" style="color:var(--grn)">\u2713 '+(d.count||0)+' Dateien gespiegelt nach '+target+'</div>'; }
-    else { box.innerHTML = '<div class="empty-hint" style="color:var(--red)">\u2717 '+(d.error||'Fehler')+'</div>'; }
-  } catch(e) { box.innerHTML = '<div class="empty-hint" style="color:var(--red)">\u2717 '+e.message+'</div>'; }
+    if (r.ok && d.ok) { box.innerHTML = '<div class="empty-hint" style="color:var(--grn)">\u2713 '+(d.count||0)+' Dateien gespiegelt nach '+hE(target)+'</div>'; }
+    else { box.innerHTML = '<div class="empty-hint" style="color:var(--red)">\u2717 '+hE(d.error||'Fehler')+'</div>'; }
+  } catch(e) { box.innerHTML = '<div class="empty-hint" style="color:var(--red)">\u2717 '+hE(e.message)+'</div>'; }
 }
 
 // Netz-Freigaben NICHT beim Seitenladen blockierend abrufen — erst verzögert,
@@ -2192,10 +2196,10 @@ async function loadDirBrowser(path) {
     let html = '';
     if (d.parent !== undefined && d.parent !== '' || (d.path && d.path !== '')) {
       const up = d.parent || '';
-      html += '<div class="file-row" style="cursor:pointer;grid-template-columns:1fr" onclick="loadDirBrowser(\''+up.replace(/'/g,"")+'\')">📁 ..</div>';
+      html += '<div class="file-row" style="cursor:pointer;grid-template-columns:1fr" onclick="loadDirBrowser(\''+jsA(up)+'\')">📁 ..</div>';
     }
     (d.items||[]).forEach(function(it){
-      html += '<div class="file-row" style="cursor:pointer;grid-template-columns:1fr" onclick="loadDirBrowser(\''+it.path.replace(/'/g,"")+'\')">📁 '+it.name+'</div>';
+      html += '<div class="file-row" style="cursor:pointer;grid-template-columns:1fr" onclick="loadDirBrowser(\''+jsA(it.path)+'\')">📁 '+hE(it.name)+'</div>';
     });
     listEl.innerHTML = html || '<div class="empty-hint">Keine Unterordner</div>';
     // "Freigeben"-Button nur aktiv wenn ein echter Pfad gewählt ist.
@@ -2211,7 +2215,7 @@ async function loadDirBrowser(path) {
     } else {
       pickBtn.style.display = 'none';
     }
-  } catch(e) { listEl.innerHTML = '<div class="empty-hint">Fehler: '+e.message+'</div>'; }
+  } catch(e) { listEl.innerHTML = '<div class="empty-hint">Fehler: '+hE(e.message)+'</div>'; }
 }
 
 

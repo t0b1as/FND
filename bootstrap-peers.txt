@@ -2,3 +2,5 @@
 # Eine Multiaddr pro Zeile. Der Treffpunkt läuft über Port 443 (R998), am Router ist
 # dafür nichts weiterzuleiten. Nodes ab R998 kennen ihn auch ohne diese Datei.
 /dns4/fnd.resolve.bar/tcp/443/tls/ws/p2p/12D3KooWBTegZKTKnEHKwAA3HY5QFk18xqrD9FUyjCKwVuVH2sJS
+# Derselbe Node über seine feste IP – wirkt auch bei einem DNS-Ausfall (R999).
+/ip4/185.103.193.128/tcp/443/tls/sni/fnd.resolve.bar/ws/p2p/12D3KooWBTegZKTKnEHKwAA3HY5QFk18xqrD9FUyjCKwVuVH2sJS

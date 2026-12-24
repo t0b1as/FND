@@ -262,6 +262,7 @@ func (s *Server) driveApplyAction(r *driveRide, fid, action string, daten map[st
 		}
 		r.Status, r.DriverFID, r.LockedAt = "locked", fid, &jetzt
 		r.DriverName = s.displayNameFor(fid)
+		r.CustomerSig, r.CustomerPub, r.DriverSig, r.DriverPub = "", "", "", ""
 		r.PriceFND = zahl("price_fnd")
 		if m := zahl("eta_min"); m > 0 {
 			r.EtaMin = m
@@ -273,6 +274,7 @@ func (s *Server) driveApplyAction(r *driveRide, fid, action string, daten map[st
 			return fmt.Errorf("nur der zugeteilte Fahrer kann freigeben")
 		}
 		r.Status, r.DriverFID, r.DriverName, r.LockedAt, r.PriceFND = "open", "", "", nil, 0
+		r.CustomerSig, r.CustomerPub, r.DriverSig, r.DriverPub = "", "", "", ""
 		r.EtaMin, r.EtaAt, r.DriverLat, r.DriverLon, r.DriverSeenAt = 0, nil, 0, 0, nil
 	case "done":
 		if !strings.EqualFold(r.CustomerFID, fid) && !strings.EqualFold(r.DriverFID, fid) {
@@ -329,6 +331,10 @@ func (s *Server) driveApplyAction(r *driveRide, fid, action string, daten map[st
 		}
 	default:
 		return fmt.Errorf("unbekannte Aktion")
+	}
+	r.bestaetigen(fid, text("sig"), text("pub")) // R1000
+	if !fahrtFormGueltig(r) {
+		return fmt.Errorf("ungültige Angaben")
 	}
 	return nil
 }
@@ -411,10 +417,14 @@ func (s *Server) registerDriveNotifyProtocol() {
 		}
 		// Die Meldung muss zu einer Fahrt gehören, an der dieser Nutzer
 		// beteiligt ist – sonst wird sie verworfen.
+		// R1000: Nur bekannte Felder in gültiger Form weitergeben – die Meldung
+		// kommt von einem beliebigen Node und landet in der Oberfläche.
 		rid, _ := m.Ride["id"].(string)
-		if rid == "" {
+		meldung := rideFromRecord(&storage.Record{ID: rid, Data: m.Ride})
+		if meldung == nil || !driveBekanntesEreignis(m.Event) {
 			return ok(false)
 		}
+		m.Ride = toMap(meldung)
 		if rec, err := s.store.Get(storage.RecordRide, rid); err == nil && rec != nil {
 			if r := rideFromRecord(rec); r != nil &&
 				!strings.EqualFold(r.CustomerFID, fid) && !strings.EqualFold(r.DriverFID, fid) {
@@ -441,6 +451,7 @@ func (s *Server) registerDriveNotifyProtocol() {
 				}
 			}
 		}
+		s.belegAblegen(meldung, fid) // R1000: nach Abschluss bewertbar
 		sess.broadcastWS(gin.H{"type": "drive", "event": m.Event, "ride": m.Ride})
 		s.drivePushFor(fid, m.Event, m.Ride)
 		return ok(true)

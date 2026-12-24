@@ -30,14 +30,20 @@ import (
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	"github.com/multiformats/go-multiaddr"
+	madns "github.com/multiformats/go-multiaddr-dns"
 	"go.uber.org/zap"
 )
 
 // Einstiegspunkte, die jeder Node kennt – zusätzlich zu FUNDUS_BOOTSTRAP_PEERS.
+// Mehrere Adressen desselben Nodes sind erlaubt. Die feste IP (R999) wirkt auch,
+// wenn der DNS-Anbieter der Domain ausfällt; das Zertifikat wird dabei weiter
+// gegen die Domain geprüft (sni).
 var Einstiegspunkte = []string{
 	"/dns4/fnd.resolve.bar/tcp/443/tls/ws/p2p/12D3KooWBTegZKTKnEHKwAA3HY5QFk18xqrD9FUyjCKwVuVH2sJS",
+	"/ip4/185.103.193.128/tcp/443/tls/sni/fnd.resolve.bar/ws/p2p/12D3KooWBTegZKTKnEHKwAA3HY5QFk18xqrD9FUyjCKwVuVH2sJS",
 }
 
 const (
@@ -121,7 +127,7 @@ func istWebsocket(m multiaddr.Multiaddr) bool {
 // die über das Internet erst, wenn sich im Heimnetz nichts gefunden hat. Sonst
 // liefe die Verbindung zweier Pis im selben Haus über den Router nach draußen.
 func einstiegListe(cfg *config.Config, ich peer.ID) (sofort []string, fern []peer.AddrInfo) {
-	gesehen := map[peer.ID]bool{ich: true}
+	stelle := map[peer.ID]int{}
 	for i, a := range append(append([]string(nil), cfg.BootstrapPeers...), Einstiegspunkte...) {
 		m, err := multiaddr.NewMultiaddr(a)
 		if err != nil {
@@ -132,9 +138,14 @@ func einstiegListe(cfg *config.Config, ich peer.ID) (sofort []string, fern []pee
 		}
 		ai, err := peer.AddrInfoFromP2pAddr(m)
 		if err == nil && istWebsocket(m) {
-			if !gesehen[ai.ID] {
-				gesehen[ai.ID] = true
+			if ai.ID == ich {
+				continue
+			}
+			if k, da := stelle[ai.ID]; !da {
+				stelle[ai.ID] = len(fern)
 				fern = append(fern, *ai)
+			} else if !multiaddr.Contains(fern[k].Addrs, ai.Addrs[0]) {
+				fern[k].Addrs = append(fern[k].Addrs, ai.Addrs...)
 			}
 		} else if i < len(cfg.BootstrapPeers) {
 			sofort = append(sofort, a)
@@ -176,6 +187,24 @@ func (n *Node) einstiegHalten(ctx context.Context, l []peer.AddrInfo, takt time.
 			}
 		}
 	}
+}
+
+// namenAufloeser begrenzt die Namensauflösung beim Verbinden (R999). libp2p löst
+// erst alle Namen eines Peers auf und wählt dann: Antwortet ein Nameserver nicht,
+// verbraucht das Warten die ganze Zeit, und die bekannte IP käme nie dran.
+type namenAufloeser struct {
+	network.MultiaddrDNSResolver
+	frist time.Duration
+}
+
+func neuerNamenAufloeser() namenAufloeser {
+	return namenAufloeser{swarm.ResolverFromMaDNS{Resolver: madns.DefaultResolver}, 4 * time.Second}
+}
+
+func (a namenAufloeser) ResolveDNSComponent(ctx context.Context, m multiaddr.Multiaddr, max int) ([]multiaddr.Multiaddr, error) {
+	c, ab := context.WithTimeout(ctx, a.frist)
+	defer ab()
+	return a.MultiaddrDNSResolver.ResolveDNSComponent(c, m, max)
 }
 
 // ── Grenze für durchgereichte Daten ─────────────────────────────────────────

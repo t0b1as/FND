@@ -216,6 +216,8 @@ func NewNode(ctx context.Context, cfg *config.Config, store *storage.Store, log 
 		// NAT-Traversal Stack
 		// 1. AutoNAT: erkennt ob wir von außen erreichbar sind
 		libp2p.EnableNATService(),
+		// R999: ein stummer Nameserver darf das Verbinden nicht aufhalten
+		libp2p.MultiaddrResolver(neuerNamenAufloeser()),
 		// 2. UPnP/NAT-PMP: versucht Port automatisch im Router freizuschalten
 		libp2p.NATPortMap(),
 		// 3. Hole Punching (DCUtR): direkte UDP-Verbindung durch NAT

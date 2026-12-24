@@ -523,7 +523,7 @@ async function scanWifi(){
     list.innerHTML=d.networks.map(function(n){
       const lock = n.secured ? AT.wifi_secured : AT.wifi_open;
       const active = n.active ? ' <span class="badge-green">●</span>' : '';
-      const ssidEsc = (n.ssid||'').replace(/'/g,"\\'");
+      const ssidEsc = jsA(n.ssid||'');
       return '<div class="cfg-row">'+
         '<div style="flex:1">'+escapeHtml(n.ssid)+active+'</div>'+
         '<div style="width:44px;color:var(--muted)">'+n.signal+'%%</div>'+
@@ -566,7 +566,7 @@ function renderBlockDevices(devices){
     list.innerHTML='<div class="empty-hint">'+AT.mount_none+'</div>'; return;
   }
   list.innerHTML=devices.map(function(dev){
-    const uuidEsc=(dev.uuid||'').replace(/'/g,"\\'");
+    const uuidEsc=jsA(dev.uuid||'');
     const size=dev.size_gb?dev.size_gb.toFixed(1)+' GB':'';
     const rm = dev.removable ? ' <span class="badge-lv">'+AT.mount_removable+'</span>' : '';
     const auto = dev.auto_mount ? ' <span class="badge-green">'+AT.mount_auto_badge+'</span>' : '';
@@ -654,6 +654,8 @@ async function unmountDrive(uuid){
   }catch(e){ msg.textContent=AT.mount_fail+': '+e.message; msg.style.color='var(--red)'; }
 }
 
+// R1000: Der Name eines WLANs in der Nähe kann alles enthalten.
+function jsA(t) { return String(t == null ? '' : t).replace(/[^\w .,:;\/?=+()@~\u00a0-\uffff-]|[\u2028\u2029]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); }); }
 function escapeHtml(s){
   if(s==null) return '';
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');

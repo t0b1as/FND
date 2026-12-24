@@ -12,6 +12,8 @@ function gbTab(welcher) {
     if (welcher === 'offen') gbLaden();
 }
 
+// R1000: für Zeichenketten in onclick="…('…')" – die Kennungen kommen von fremden Nodes.
+function jsA(t) { return String(t == null ? '' : t).replace(/[^\w .,:;\/?=+()@~\u00a0-\uffff-]|[\u2028\u2029]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); }); }
 function esc(t) {
     return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
@@ -80,35 +82,35 @@ function gbKarte(g) {
     let knoepfe = '';
     const meiner = (g.teilnehmer || []).find(function (t) { return t.ich; });
     if (g.status === 'offen' && !meiner) {
-        knoepfe += '<button class="btn" onclick="gbMitmachen(\'' + esc(g.id) + '\',\'' +
-                   esc(g.einheit) + '\',\'' + esc(g.zahlungsart) + '\',' +
-                   (g.preis_pro_einheit || 0) + ',\'' + esc(g.org_wallet || '') +
+        knoepfe += '<button class="btn" onclick="gbMitmachen(\'' + jsA(g.id) + '\',\'' +
+                   jsA(g.einheit) + '\',\'' + jsA(g.zahlungsart) + '\',' +
+                   (g.preis_pro_einheit || 0) + ',\'' + jsA(g.org_wallet || '') +
                    '\')">Mitbestellen</button>';
     }
     if (g.status === 'offen' && meiner) {
         // R697: Austritt UND Rückforderung in einem Schritt. Getrennt wäre es
         // eine Falle: Wer zuerst austritt, verschwindet aus der Liste und käme
         // über diese Seite nicht mehr an seinen hinterlegten Betrag.
-        knoepfe += '<button class="btn-sm" onclick="gbAustreten(\'' + esc(g.id) +
-                   '\',\'' + esc(meiner.escrow_id || '') + '\')">Doch nicht</button>';
+        knoepfe += '<button class="btn-sm" onclick="gbAustreten(\'' + jsA(g.id) +
+                   '\',\'' + jsA(meiner.escrow_id || '') + '\')">Doch nicht</button>';
     }
     if (g.mein && g.status === 'offen' && g.erreicht) {
-        knoepfe += '<button class="btn btn-primary" onclick="gbAktion(\'' + esc(g.id) +
+        knoepfe += '<button class="btn btn-primary" onclick="gbAktion(\'' + jsA(g.id) +
                    '\',\'ordered\')">Beim Händler bestellt</button>';
     }
     if (g.mein && g.status === 'bestellt') {
-        knoepfe += '<button class="btn btn-primary" onclick="gbAktion(\'' + esc(g.id) +
+        knoepfe += '<button class="btn btn-primary" onclick="gbAktion(\'' + jsA(g.id) +
                    '\',\'delivered\')">Geliefert</button>';
     }
     if (g.mein && g.status !== 'geliefert' && g.status !== 'abgesagt') {
-        knoepfe += '<button class="btn-sm" onclick="gbAktion(\'' + esc(g.id) +
+        knoepfe += '<button class="btn-sm" onclick="gbAktion(\'' + jsA(g.id) +
                    '\',\'cancel\')">Absagen</button>';
     }
     // R697: Freigabe und Storno der EIGENEN Hinterlegung.
     if (meiner && meiner.escrow_id) {
         if (g.status === 'geliefert') {
             knoepfe += '<button class="btn btn-primary" onclick="gbFreigeben(\'' +
-                       esc(meiner.escrow_id) + '\',' + (meiner.bezahlt_fnd || 0) +
+                       jsA(meiner.escrow_id) + '\',' + (meiner.bezahlt_fnd || 0) +
                        ')">Erhalten &amp; freigeben</button>';
         } else if (g.status === 'abgesagt') {
             // NUR bei Absage. Ist beim Händler bestellt, bleibt der Betrag
@@ -118,7 +120,7 @@ function gbKarte(g) {
             // Frist der Hinterlegung auf der Chain: danach kann der Teilnehmer
             // sein Geld auch ohne Zustimmung zurückholen.
             knoepfe += '<button class="btn-sm" onclick="gbStorno(\'' +
-                       esc(meiner.escrow_id) + '\')">Betrag zurückfordern</button>';
+                       jsA(meiner.escrow_id) + '\')">Betrag zurückfordern</button>';
         }
     }
 

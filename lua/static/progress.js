@@ -103,7 +103,7 @@
     }
     return `<div class="fp-item" data-id="${id}">
       <div class="fp-row">
-        <span class="fp-name">${(u.name || "Datei")}</span>
+        <span class="fp-name">${String(u.name || "Datei").replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; })}</span>
         <span class="fp-label">${label}</span>
         <span class="fp-x" onclick="FundusProgress.remove('${id}')">✕</span>
       </div>

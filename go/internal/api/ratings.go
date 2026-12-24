@@ -54,10 +54,11 @@ func anyInt64(v any) (int64, bool) {
 	return 0, false
 }
 
-// verifyRating prüft eine Bewertung vollständig gegen die Chain.
-func (s *Server) verifyRating(d map[string]any) (ratingView, bool) {
+// ratingUnterschrift liest eine Handelsbewertung und prüft die Unterschrift des
+// Bewertenden – ohne Blick auf die Chain (R1000).
+func ratingUnterschrift(d map[string]any) (ratingView, bool) {
 	var r ratingView
-	if s.chain == nil || d == nil {
+	if d == nil {
 		return r, false
 	}
 	r.EscrowID, _ = d["escrow_id"].(string)
@@ -71,10 +72,30 @@ func (s *Server) verifyRating(d map[string]any) (ratingView, bool) {
 		return r, false
 	}
 	r.Stars, r.Time = int(st), tm
-	id, ok := parseEscrowID(r.EscrowID)
+	if _, ok := parseEscrowID(r.EscrowID); !ok {
+		return r, false
+	}
+	sig, err := hex.DecodeString(trimHexPrefix(strings.TrimSpace(sigHex)))
+	if err != nil || len(sig) != 65 {
+		return r, false
+	}
+	dg := ratingDigest(r.EscrowID, r.Rater, r.Ratee, r.Stars, r.Time, r.Comment)
+	return r, geprueft.frage(func() bool {
+		pub, err := crypto.SigToPub(dg[:], sig)
+		return err == nil && strings.ToLower(chain.PubkeyToAddress(pub).Hex()) == r.Rater
+	}, "bewertung", string(dg[:]), string(sig), r.Rater)
+}
+
+// verifyRating prüft eine Bewertung vollständig gegen die Chain.
+func (s *Server) verifyRating(d map[string]any) (ratingView, bool) {
+	if s.chain == nil {
+		return ratingView{}, false
+	}
+	r, ok := ratingUnterschrift(d)
 	if !ok {
 		return r, false
 	}
+	id, _ := parseEscrowID(r.EscrowID)
 	esc, found := s.chain.GetEscrow(id)
 	if !found || esc.State != chain.EscrowClosed {
 		return r, false
@@ -86,17 +107,6 @@ func (s *Server) verifyRating(d map[string]any) (ratingView, bool) {
 	case r.Rater == seller && r.Ratee == buyer:
 		r.Role = "seller"
 	default:
-		return r, false
-	}
-	sig, err := hex.DecodeString(trimHexPrefix(strings.TrimSpace(sigHex)))
-	if err != nil || len(sig) != 65 {
-		return r, false
-	}
-	dg := ratingDigest(r.EscrowID, r.Rater, r.Ratee, r.Stars, r.Time, r.Comment)
-	if !geprueft.frage(func() bool {
-		pub, err := crypto.SigToPub(dg[:], sig)
-		return err == nil && strings.ToLower(chain.PubkeyToAddress(pub).Hex()) == r.Rater
-	}, "bewertung", string(dg[:]), string(sig), r.Rater) {
 		return r, false
 	}
 	return r, true
